@@ -5,7 +5,8 @@ const isTest = env.NODE_ENV === "test";
 
 export const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: isTest ? 1000 : 120,
+  limit: isTest ? 1000 : 600,
+  skip: (req) => req.method === "GET" && req.path === "/auth/me",
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: {
