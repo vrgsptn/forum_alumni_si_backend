@@ -1,0 +1,299 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ALUMNI
+  ADMIN
+}
+
+enum AcademicStatus {
+  STUDENT
+  ALUMNI
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum VerificationTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum EventFormat {
+  Luring
+  Daring
+  Hibrida
+}
+
+enum AnnouncementCategory {
+  Akademik
+  Beasiswa
+  Karir
+  Kemahasiswaan
+  Umum
+}
+
+model User {
+  id                  String             @id @default(uuid())
+  nim                 String             @unique
+  email               String             @unique
+  passwordHash        String
+  fullName            String
+  cohortYear          Int
+  university          String             @default("Universitas Widyatama")
+  faculty             String             @default("Fakultas Teknik")
+  studyProgram        String             @default("Sistem Informasi")
+  concentration       String?
+  academicStatus      AcademicStatus     @default(ALUMNI)
+  role                Role               @default(ALUMNI)
+  roleTitle           String?
+  company             String?
+  bio                 String?
+  phone               String?
+  linkedinUrl         String?
+  city                String?
+  emailVerifiedAt     DateTime?
+  isVerified          Boolean            @default(false)
+  verificationStatus  VerificationStatus @default(UNVERIFIED)
+  verificationDocPath String?
+  verificationNote    String?
+  isActive            Boolean            @default(true)
+  failedLoginAttempts Int                @default(0)
+  lockedUntil         DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  sessions           Session[]
+  verificationTokens VerificationToken[]
+  threads            Thread[]
+  threadReplies      ThreadReply[]
+  threadSupports     ThreadSupport[]
+  threadBookmarks    ThreadBookmark[]
+  events             Event[]
+  eventRsvps         EventRsvp[]
+  jobPostings        JobPosting[]
+  announcements      Announcement[]
+  notifications      Notification[]
+
+  @@index([cohortYear])
+  @@index([academicStatus])
+  @@index([verificationStatus])
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(uuid())
+  userId     String
+  tokenHash  String   @unique
+  rememberMe Boolean  @default(false)
+  ipAddress  String?
+  userAgent  String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  id          String                @id @default(uuid())
+  userId      String
+  type        VerificationTokenType
+  codeHash    String?
+  tokenHash   String                @unique
+  targetEmail String
+  attempts    Int                   @default(0)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([targetEmail, type])
+  @@map("verification_tokens")
+}
+
+model AcademicRegistry {
+  id             String         @id @default(uuid())
+  nim            String         @unique
+  fullName       String
+  university     String         @default("Universitas Widyatama")
+  studyProgram   String         @default("Sistem Informasi")
+  cohortYear     Int
+  academicStatus AcademicStatus
+  createdAt      DateTime       @default(now())
+
+  @@map("academic_registries")
+}
+
+model Category {
+  id         String   @id @default(uuid())
+  slug       String   @unique
+  name       String
+  pastelBg   String
+  pastelText String
+  sortOrder  Int      @default(0)
+
+  threads Thread[]
+
+  @@map("categories")
+}
+
+model Thread {
+  id         String   @id @default(uuid())
+  authorId   String
+  categoryId String
+  title      String
+  body       String
+  isPinned   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  author    User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  category  Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  replies   ThreadReply[]
+  supports  ThreadSupport[]
+  bookmarks ThreadBookmark[]
+
+  @@index([categoryId])
+  @@index([authorId])
+  @@index([createdAt])
+  @@map("threads")
+}
+
+model ThreadReply {
+  id        String   @id @default(uuid())
+  threadId  String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([threadId])
+  @@map("thread_replies")
+}
+
+model ThreadSupport {
+  id        String   @id @default(uuid())
+  threadId  String
+  userId    String
+  createdAt DateTime @default(now())
+
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, userId])
+  @@map("thread_supports")
+}
+
+model ThreadBookmark {
+  id        String   @id @default(uuid())
+  threadId  String
+  userId    String
+  createdAt DateTime @default(now())
+
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, userId])
+  @@map("thread_bookmarks")
+}
+
+model Event {
+  id          String      @id @default(uuid())
+  creatorId   String
+  title       String
+  description String
+  format      EventFormat
+  location    String
+  eventDate   DateTime
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  creator User        @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  rsvps   EventRsvp[]
+
+  @@index([eventDate])
+  @@map("events")
+}
+
+model EventRsvp {
+  id        String   @id @default(uuid())
+  eventId   String
+  userId    String
+  status    String   @default("GOING")
+  createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@map("event_rsvps")
+}
+
+model JobPosting {
+  id             String   @id @default(uuid())
+  referrerId     String
+  roleTitle      String
+  company        String
+  workMode       String
+  location       String
+  description    String
+  applicationUrl String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  referrer User @relation(fields: [referrerId], references: [id], onDelete: Cascade)
+
+  @@index([isActive])
+  @@map("job_postings")
+}
+
+model Announcement {
+  id          String               @id @default(uuid())
+  authorId    String
+  title       String
+  category    AnnouncementCategory
+  body        String
+  isPinned    Boolean              @default(false)
+  publishedAt DateTime             @default(now())
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([publishedAt])
+  @@map("announcements")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  detail    String
+  linkUrl   String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
