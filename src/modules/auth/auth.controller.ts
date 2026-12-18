@@ -1,0 +1,135 @@
+import fs from "node:fs";
+import type { Request, Response } from "express";
+import { env } from "../../config/env";
+import { sendSuccess } from "../../utils/response";
+import { sanitizeUser } from "../../utils/userSerializer";
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  registerSchema,
+  resendVerificationSchema,
+  resetPasswordSchema,
+  verifyEmailSchema,
+} from "./auth.schema";
+import {
+  forgotPassword,
+  loginUser,
+  logoutSession,
+  registerUser,
+  resendEmailVerification,
+  resetPassword,
+  verifyUserEmail,
+} from "./auth.service";
+
+function getCookieOptions(maxAge?: number) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    path: "/",
+    secure: env.NODE_ENV === "production",
+    ...(maxAge !== undefined ? { maxAge } : {}),
+  };
+}
+
+export async function registerController(req: Request, res: Response) {
+  const uploadedFilePath = req.file ? req.file.path : null;
+  try {
+    const parsed = registerSchema.parse(req.body);
+    const relativeDocPath = req.file ? `${env.UPLOAD_DIR}/${req.file.filename}` : null;
+    const result = await registerUser(parsed, relativeDocPath);
+
+    return sendSuccess(res, 201, {
+      data: result,
+      message:
+        "Registrasi berhasil. Silakan verifikasi email Anda menggunakan kode OTP atau tautan yang dikirim.",
+    });
+  } catch (err) {
+    if (uploadedFilePath) {
+      await fs.promises.unlink(uploadedFilePath).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+export async function verifyEmailController(req: Request, res: Response) {
+  const parsed = verifyEmailSchema.parse(req.body);
+  const result = await verifyUserEmail(parsed);
+
+  return sendSuccess(res, 200, {
+    data: result,
+    message:
+      result.verificationStatus === "VERIFIED"
+        ? "Email berhasil diverifikasi dan status keanggotaan Anda otomatis terverifikasi."
+        : "Email berhasil diverifikasi. Status keanggotaan Anda menunggu peninjauan admin.",
+  });
+}
+
+export async function resendVerificationController(req: Request, res: Response) {
+  const parsed = resendVerificationSchema.parse(req.body);
+  const result = await resendEmailVerification(parsed);
+
+  return sendSuccess(res, 200, {
+    data: result,
+    message: "Kode verifikasi baru telah dikirim ke email Anda.",
+  });
+}
+
+export async function loginController(req: Request, res: Response) {
+  const parsed = loginSchema.parse(req.body);
+  const result = await loginUser(parsed, {
+    ipAddress: req.ip ?? null,
+    userAgent: req.get("user-agent") ?? null,
+  });
+
+  res.cookie(
+    env.SESSION_COOKIE_NAME,
+    result.rawSessionToken,
+    getCookieOptions(result.ttlMs)
+  );
+
+  return sendSuccess(res, 200, {
+    data: { user: result.user },
+    message: "Login berhasil.",
+  });
+}
+
+export async function logoutController(req: Request, res: Response) {
+  const rawToken = req.cookies?.[env.SESSION_COOKIE_NAME];
+  await logoutSession(typeof rawToken === "string" ? rawToken : undefined);
+
+  res.clearCookie(env.SESSION_COOKIE_NAME, getCookieOptions());
+
+  return sendSuccess(res, 200, {
+    data: null,
+    message: "Logout berhasil.",
+  });
+}
+
+export async function meController(req: Request, res: Response) {
+  return sendSuccess(res, 200, {
+    data: { user: sanitizeUser(req.user!) },
+  });
+}
+
+export async function forgotPasswordController(req: Request, res: Response) {
+  const parsed = forgotPasswordSchema.parse(req.body);
+  await forgotPassword(parsed);
+
+  return sendSuccess(res, 200, {
+    data: null,
+    message:
+      "Jika email terdaftar dan aktif, tautan reset password telah dikirim ke kotak masuk Anda.",
+  });
+}
+
+export async function resetPasswordController(req: Request, res: Response) {
+  const parsed = resetPasswordSchema.parse(req.body);
+  await resetPassword(parsed);
+
+  res.clearCookie(env.SESSION_COOKIE_NAME, getCookieOptions());
+
+  return sendSuccess(res, 200, {
+    data: null,
+    message: "Password berhasil direset. Silakan login kembali.",
+  });
+}
