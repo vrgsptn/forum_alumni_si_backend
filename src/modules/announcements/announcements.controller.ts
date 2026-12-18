@@ -1,0 +1,58 @@
+import type { Request, Response } from "express";
+import { sendSuccess } from "../../utils/response";
+import { getParamId } from "../../utils/serializers";
+import {
+  createAnnouncementSchema,
+  listAnnouncementsQuerySchema,
+  updateAnnouncementSchema,
+} from "./announcements.schema";
+import {
+  createAnnouncement,
+  deleteAnnouncement,
+  listAnnouncements,
+  updateAnnouncement,
+} from "./announcements.service";
+
+export async function listAnnouncementsController(req: Request, res: Response) {
+  const query = listAnnouncementsQuerySchema.parse(req.query);
+  const result = await listAnnouncements(query);
+
+  return sendSuccess(res, 200, {
+    data: {
+      items: result.items,
+      meta: result.meta,
+    },
+    meta: result.meta,
+  });
+}
+
+export async function createAnnouncementController(req: Request, res: Response) {
+  const parsed = createAnnouncementSchema.parse(req.body);
+  const announcement = await createAnnouncement(req.user!.id, parsed);
+
+  return sendSuccess(res, 201, {
+    data: announcement,
+    message: "Pengumuman berhasil diterbitkan.",
+  });
+}
+
+export async function updateAnnouncementController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  const parsed = updateAnnouncementSchema.parse(req.body);
+  const announcement = await updateAnnouncement(id, parsed);
+
+  return sendSuccess(res, 200, {
+    data: announcement,
+    message: "Pengumuman berhasil diperbarui.",
+  });
+}
+
+export async function deleteAnnouncementController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  await deleteAnnouncement(id);
+
+  return sendSuccess(res, 200, {
+    data: null,
+    message: "Pengumuman berhasil dihapus.",
+  });
+}

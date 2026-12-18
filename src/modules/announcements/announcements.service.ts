@@ -1,0 +1,159 @@
+import { AnnouncementCategory, Prisma } from "@prisma/client";
+import { prisma } from "../../config/db";
+import { AppError } from "../../utils/response";
+import {
+  authorSummarySelect,
+  serializeAnnouncement,
+} from "../../utils/serializers";
+import type {
+  CreateAnnouncementInput,
+  ListAnnouncementsQueryInput,
+  UpdateAnnouncementInput,
+} from "./announcements.schema";
+
+function resolveAnnouncementCategory(
+  raw: string
+): AnnouncementCategory | null {
+  const normalized = raw.trim().toLowerCase();
+  for (const val of Object.values(AnnouncementCategory)) {
+    if (val.toLowerCase() === normalized) {
+      return val;
+    }
+  }
+  return null;
+}
+
+export async function listAnnouncements(query: ListAnnouncementsQueryInput) {
+  const andFilters: Prisma.AnnouncementWhereInput[] = [];
+
+  if (query.category) {
+    const rawCat = query.category.trim();
+    const lower = rawCat.toLowerCase();
+    if (rawCat.length > 0 && lower !== "semua" && lower !== "all") {
+      const matched = resolveAnnouncementCategory(rawCat);
+      if (!matched) {
+        return {
+          items: [],
+          meta: {
+            page: query.page,
+            limit: query.limit,
+            total: 0,
+            totalPages: 1,
+          },
+        };
+      }
+      andFilters.push({ category: matched });
+    }
+  }
+
+  if (query.search && query.search.trim().length > 0) {
+    const q = query.search.trim();
+    andFilters.push({
+      OR: [
+        { title: { contains: q, mode: "insensitive" } },
+        { body: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  const where: Prisma.AnnouncementWhereInput =
+    andFilters.length > 0 ? { AND: andFilters } : {};
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, items] = await Promise.all([
+    prisma.announcement.count({ where }),
+    prisma.announcement.findMany({
+      where,
+      include: {
+        author: { select: authorSummarySelect },
+      },
+      orderBy: [{ isPinned: "desc" }, { publishedAt: "desc" }],
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / query.limit));
+
+  return {
+    items: items.map(serializeAnnouncement),
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages,
+    },
+  };
+}
+
+export async function createAnnouncement(
+  authorId: string,
+  input: CreateAnnouncementInput
+) {
+  const created = await prisma.announcement.create({
+    data: {
+      authorId,
+      title: input.title,
+      category: input.category,
+      body: input.body,
+      isPinned: input.isPinned,
+      ...(input.publishedAt ? { publishedAt: input.publishedAt } : {}),
+    },
+    include: {
+      author: { select: authorSummarySelect },
+    },
+  });
+
+  return serializeAnnouncement(created);
+}
+
+export async function updateAnnouncement(
+  announcementId: string,
+  input: UpdateAnnouncementInput
+) {
+  const existing = await prisma.announcement.findUnique({
+    where: { id: announcementId },
+  });
+  if (!existing) {
+    throw new AppError(
+      404,
+      "ANNOUNCEMENT_NOT_FOUND",
+      "Pengumuman tidak ditemukan."
+    );
+  }
+
+  const updated = await prisma.announcement.update({
+    where: { id: announcementId },
+    data: {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.category !== undefined ? { category: input.category } : {}),
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(input.isPinned !== undefined ? { isPinned: input.isPinned } : {}),
+      ...(input.publishedAt !== undefined
+        ? { publishedAt: input.publishedAt }
+        : {}),
+    },
+    include: {
+      author: { select: authorSummarySelect },
+    },
+  });
+
+  return serializeAnnouncement(updated);
+}
+
+export async function deleteAnnouncement(announcementId: string) {
+  const existing = await prisma.announcement.findUnique({
+    where: { id: announcementId },
+  });
+  if (!existing) {
+    throw new AppError(
+      404,
+      "ANNOUNCEMENT_NOT_FOUND",
+      "Pengumuman tidak ditemukan."
+    );
+  }
+
+  await prisma.announcement.delete({
+    where: { id: announcementId },
+  });
+}
