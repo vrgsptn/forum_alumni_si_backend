@@ -6,7 +6,14 @@ import { checkDatabaseHealth } from "./config/db";
 import { env } from "./config/env";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 import { apiRateLimiter } from "./middleware/rateLimit";
+import { adminRouter } from "./modules/admin/admin.routes";
+import { announcementsRouter } from "./modules/announcements/announcements.routes";
 import { authRouter } from "./modules/auth/auth.routes";
+import { categoriesRouter } from "./modules/categories/categories.routes";
+import { eventsRouter } from "./modules/events/events.routes";
+import { jobsRouter } from "./modules/jobs/jobs.routes";
+import { notificationsRouter } from "./modules/notifications/notifications.routes";
+import { threadsRouter } from "./modules/threads/threads.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { sendError, sendSuccess } from "./utils/response";
 
@@ -56,15 +63,13 @@ export function createApp() {
 
   app.use("/api/auth", authRouter);
   app.use("/api/users", usersRouter);
-
-  // Feature module route mounts (to be wired by backend-features):
-  // app.use("/api/categories", categoriesRouter);
-  // app.use("/api/threads", threadsRouter);
-  // app.use("/api/events", eventsRouter);
-  // app.use("/api/jobs", jobsRouter);
-  // app.use("/api/announcements", announcementsRouter);
-  // app.use("/api/notifications", notificationsRouter);
-  // app.use("/api/admin", adminRouter);
+  app.use("/api/categories", categoriesRouter);
+  app.use("/api/threads", threadsRouter);
+  app.use("/api/events", eventsRouter);
+  app.use("/api/jobs", jobsRouter);
+  app.use("/api/announcements", announcementsRouter);
+  app.use("/api/notifications", notificationsRouter);
+  app.use("/api/admin", adminRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
