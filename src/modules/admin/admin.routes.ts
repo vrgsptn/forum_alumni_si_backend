@@ -1,38 +1,206 @@
 import { Router } from "express";
-import { requireAdmin, requireAuth } from "../../middleware/auth";
 import {
+  requireAnyAdmin,
+  requireAuth,
+  requirePermission,
+} from "../../middleware/auth";
+import {
+  createAdminAccountController,
   createAdminUserController,
   createRegistryController,
   deleteAdminUserController,
   deleteRegistryController,
   exportUsersController,
+  getAdminAnalyticsController,
+  getAdminOverviewController,
   getAdminStatsController,
+  getAdminUserDetailController,
+  getEventParticipantsController,
+  getRegistrationDetailController,
   getVerificationDocumentController,
+  listAdminAccountsController,
   listAdminUsersController,
+  listAuditLogsController,
+  listChangeRequestsController,
+  listModerationJobsController,
+  listRegistrationsController,
   listRegistryController,
+  listReportsController,
+  moderateJobController,
+  reviewChangeRequestController,
+  reviewReportController,
   reviewVerificationController,
   updateAdminUserController,
+  updateRegistrationNoteController,
+  updateRegistrationStatusController,
+  updateUserAccountStatusController,
+  updateUserRoleController,
 } from "./admin.controller";
 
 export const adminRouter = Router();
 
-// Document endpoint permits ADMIN or the document owner
+// Document endpoint permits registrations.read admin or the document owner
 adminRouter.get(
   "/verifications/:userId/document",
   requireAuth,
   getVerificationDocumentController
 );
 
-// All remaining admin endpoints require ADMIN role
-adminRouter.use(requireAuth, requireAdmin);
+// All remaining admin routes require authenticated admin user + granular permission
+adminRouter.use(requireAuth, requireAnyAdmin);
 
-adminRouter.get("/stats", getAdminStatsController);
-adminRouter.get("/users", listAdminUsersController);
-adminRouter.post("/users", createAdminUserController);
-adminRouter.patch("/users/:id", updateAdminUserController);
-adminRouter.delete("/users/:id", deleteAdminUserController);
-adminRouter.post("/verifications/:userId/review", reviewVerificationController);
-adminRouter.get("/registry", listRegistryController);
-adminRouter.post("/registry", createRegistryController);
-adminRouter.delete("/registry/:id", deleteRegistryController);
-adminRouter.get("/export/users", exportUsersController);
+adminRouter.get(
+  "/stats",
+  requirePermission("analytics.read"),
+  getAdminStatsController
+);
+adminRouter.get(
+  "/overview",
+  requirePermission("analytics.read"),
+  getAdminOverviewController
+);
+adminRouter.get(
+  "/analytics",
+  requirePermission("analytics.read"),
+  getAdminAnalyticsController
+);
+adminRouter.get(
+  "/audit-logs",
+  requirePermission("audit.read"),
+  listAuditLogsController
+);
+
+// Registration 5-status review workflow
+adminRouter.get(
+  "/registrations",
+  requirePermission("registrations.read"),
+  listRegistrationsController
+);
+adminRouter.get(
+  "/registrations/:userId",
+  requirePermission("registrations.read"),
+  getRegistrationDetailController
+);
+adminRouter.post(
+  "/registrations/:userId/status",
+  requirePermission("registrations.review"),
+  updateRegistrationStatusController
+);
+adminRouter.patch(
+  "/registrations/:userId/note",
+  requirePermission("registrations.review"),
+  updateRegistrationNoteController
+);
+adminRouter.post(
+  "/verifications/:userId/review",
+  requirePermission("registrations.review"),
+  reviewVerificationController
+);
+
+// User management & RBAC
+adminRouter.get(
+  "/users",
+  requirePermission("users.read"),
+  listAdminUsersController
+);
+adminRouter.get(
+  "/users/:id/detail",
+  requirePermission("users.read"),
+  getAdminUserDetailController
+);
+adminRouter.post(
+  "/users",
+  requirePermission("users.write"),
+  createAdminUserController
+);
+adminRouter.patch(
+  "/users/:id",
+  requirePermission("users.write"),
+  updateAdminUserController
+);
+adminRouter.patch(
+  "/users/:id/account-status",
+  requirePermission("users.write"),
+  updateUserAccountStatusController
+);
+adminRouter.patch(
+  "/users/:id/role",
+  requirePermission("users.role"),
+  updateUserRoleController
+);
+adminRouter.delete(
+  "/users/:id",
+  requirePermission("users.delete"),
+  deleteAdminUserController
+);
+
+// Admin accounts management
+adminRouter.get(
+  "/admins",
+  requirePermission("admins.manage"),
+  listAdminAccountsController
+);
+adminRouter.post(
+  "/admins",
+  requirePermission("admins.manage"),
+  createAdminAccountController
+);
+
+// Profile & academic correction change requests
+adminRouter.get(
+  "/change-requests",
+  requirePermission("requests.read"),
+  listChangeRequestsController
+);
+adminRouter.post(
+  "/change-requests/:id/review",
+  requirePermission("requests.review"),
+  reviewChangeRequestController
+);
+
+// Job moderation & event participants
+adminRouter.get(
+  "/moderation/jobs",
+  requirePermission("content.manage"),
+  listModerationJobsController
+);
+adminRouter.post(
+  "/moderation/jobs/:id",
+  requirePermission("content.manage"),
+  moderateJobController
+);
+adminRouter.get("/events/:id/participants", getEventParticipantsController);
+
+// User reports / feedback
+adminRouter.get(
+  "/reports",
+  requirePermission("reports.read"),
+  listReportsController
+);
+adminRouter.post(
+  "/reports/:id/review",
+  requirePermission("reports.manage"),
+  reviewReportController
+);
+
+// Academic registry & export
+adminRouter.get(
+  "/registry",
+  requirePermission("registry.read"),
+  listRegistryController
+);
+adminRouter.post(
+  "/registry",
+  requirePermission("registry.write"),
+  createRegistryController
+);
+adminRouter.delete(
+  "/registry/:id",
+  requirePermission("registry.write"),
+  deleteRegistryController
+);
+adminRouter.get(
+  "/export/users",
+  requirePermission("export.data"),
+  exportUsersController
+);

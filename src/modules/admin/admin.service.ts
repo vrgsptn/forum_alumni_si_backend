@@ -5,23 +5,37 @@ import ExcelJS from "exceljs";
 import {
   AcademicStatus,
   AccountStatus,
+  ChangeRequestStatus,
+  ModerationStatus,
   Prisma,
+  ReportStatus,
+  Role,
   VerificationStatus,
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
-import { isAdminRole } from "../../config/permissions";
+import { ADMIN_ROLES, hasPermission } from "../../config/permissions";
+import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
-import { sanitizeUser } from "../../utils/userSerializer";
+import {
+  serializeAuditLog,
+  serializeProfileChangeRequest,
+  serializeRegistrationHistory,
+} from "../../utils/serializers";
+import { sanitizeAdminUser } from "../../utils/userSerializer";
 import type {
   AdminCreateUserInput,
   AdminUpdateUserInput,
   AdminUsersQueryInput,
+  AuditLogsQueryInput,
+  CreateAdminAccountInput,
   CreateRegistryInput,
   ExportUsersQueryInput,
+  PeriodQueryInput,
   RegistryQueryInput,
-  ReviewVerificationInput,
+  UpdateAccountStatusInput,
+  UpdateUserRoleInput,
 } from "./admin.schema";
 
 const BCRYPT_ROUNDS = 12;
@@ -40,6 +54,7 @@ const EXPORT_HEADERS = [
   "Email",
   "Status Akademik",
   "Angkatan",
+  "Tahun Lulus",
   "Universitas",
   "Fakultas",
   "Program Studi",
@@ -52,6 +67,74 @@ const EXPORT_HEADERS = [
   "Perusahaan",
   "Kota",
 ] as const;
+
+function getPeriodRange(period: PeriodQueryInput["period"]): {
+  startDate: Date;
+  buckets: Array<{ key: string; label: string; start: Date; end: Date }>;
+} {
+  const now = new Date();
+  const buckets: Array<{ key: string; label: string; start: Date; end: Date }> = [];
+
+  if (period === "7d" || period === "30d") {
+    const days = period === "7d" ? 7 : 30;
+    const startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    startDate.setDate(startDate.getDate() - (days - 1));
+
+    for (let i = 0; i < days; i++) {
+      const d = new Date(startDate);
+      d.setDate(startDate.getDate() + i);
+      const end = new Date(d);
+      end.setHours(23, 59, 59, 999);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString("id-ID", {
+        day: "2-digit",
+        month: "short",
+      });
+      buckets.push({ key, label, start: d, end });
+    }
+    return { startDate, buckets };
+  }
+
+  if (period === "90d") {
+    // 13 weekly buckets (~90 days)
+    const startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    startDate.setDate(startDate.getDate() - 89);
+
+    for (let i = 0; i < 13; i++) {
+      const start = new Date(startDate);
+      start.setDate(startDate.getDate() + i * 7);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 6);
+      end.setHours(23, 59, 59, 999);
+      if (end > now) {
+        end.setTime(now.getTime());
+      }
+      const key = start.toISOString().slice(0, 10);
+      const label = start.toLocaleDateString("id-ID", {
+        day: "2-digit",
+        month: "short",
+      });
+      buckets.push({ key, label, start, end });
+    }
+    return { startDate, buckets };
+  }
+
+  // 12m: 12 monthly buckets
+  const startDate = new Date(now.getFullYear(), now.getMonth() - 11, 1, 0, 0, 0, 0);
+  for (let i = 0; i < 12; i++) {
+    const start = new Date(startDate.getFullYear(), startDate.getMonth() + i, 1, 0, 0, 0, 0);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 0, 23, 59, 59, 999);
+    const key = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}`;
+    const label = start.toLocaleDateString("id-ID", {
+      month: "short",
+      year: "2-digit",
+    });
+    buckets.push({ key, label, start, end });
+  }
+  return { startDate, buckets };
+}
 
 export async function getAdminStats() {
   const [
@@ -114,6 +197,304 @@ export async function getAdminStats() {
   };
 }
 
+export async function getAdminOverview(period: PeriodQueryInput["period"]) {
+  const { startDate, buckets } = getPeriodRange(period);
+
+  const [
+    totalAlumni,
+    newRegistrations,
+    pendingVerifications,
+    underReviewCount,
+    needsRevisionCount,
+    verifiedAlumni,
+    rejectedAlumni,
+    activeAlumni,
+    inactiveAccounts,
+    suspendedAccounts,
+    totalThreads,
+    totalEvents,
+    totalJobs,
+    totalAnnouncements,
+    pendingChangeRequests,
+    openReports,
+    pendingJobs,
+    trendRows,
+    actionQueueUsers,
+    recentAudits,
+  ] = await Promise.all([
+    prisma.user.count({ where: { role: Role.ALUMNI } }),
+    prisma.user.count({
+      where: { role: Role.ALUMNI, createdAt: { gte: startDate } },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: VerificationStatus.PENDING,
+      },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: VerificationStatus.UNDER_REVIEW,
+      },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: VerificationStatus.NEEDS_REVISION,
+      },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: VerificationStatus.APPROVED,
+      },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: VerificationStatus.REJECTED,
+      },
+    }),
+    prisma.user.count({
+      where: { role: Role.ALUMNI, accountStatus: AccountStatus.ACTIVE },
+    }),
+    prisma.user.count({
+      where: { role: Role.ALUMNI, accountStatus: AccountStatus.INACTIVE },
+    }),
+    prisma.user.count({
+      where: { role: Role.ALUMNI, accountStatus: AccountStatus.SUSPENDED },
+    }),
+    prisma.thread.count(),
+    prisma.event.count(),
+    prisma.jobPosting.count(),
+    prisma.announcement.count(),
+    prisma.profileChangeRequest.count({
+      where: {
+        status: {
+          in: [ChangeRequestStatus.PENDING, ChangeRequestStatus.UNDER_REVIEW],
+        },
+      },
+    }),
+    prisma.userReport.count({
+      where: {
+        status: { in: [ReportStatus.OPEN, ReportStatus.INVESTIGATING] },
+      },
+    }),
+    prisma.jobPosting.count({
+      where: { moderationStatus: ModerationStatus.PENDING },
+    }),
+    prisma.user.findMany({
+      where: { role: Role.ALUMNI, createdAt: { gte: startDate } },
+      select: { createdAt: true },
+    }),
+    prisma.user.findMany({
+      where: {
+        verificationStatus: {
+          in: [
+            VerificationStatus.PENDING,
+            VerificationStatus.UNDER_REVIEW,
+            VerificationStatus.NEEDS_REVISION,
+          ],
+        },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      take: 10,
+    }),
+    prisma.auditLog.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 8,
+    }),
+  ]);
+
+  const registrationTrend = buckets.map((bucket) => {
+    const count = trendRows.filter(
+      (r) => r.createdAt >= bucket.start && r.createdAt <= bucket.end
+    ).length;
+    return {
+      date: bucket.key,
+      label: bucket.label,
+      count,
+    };
+  });
+
+  const actionQueue = actionQueueUsers.map(sanitizeAdminUser);
+
+  return {
+    metrics: {
+      totalAlumni,
+      newRegistrations,
+      pendingVerifications,
+      underReviewCount,
+      needsRevisionCount,
+      verifiedAlumni,
+      rejectedAlumni,
+      activeAlumni,
+      inactiveAccounts,
+      suspendedAccounts,
+      totalThreads,
+      totalEvents,
+      totalJobs,
+      totalAnnouncements,
+    },
+    pendingCounts: {
+      registrations: pendingVerifications + underReviewCount + needsRevisionCount,
+      changeRequests: pendingChangeRequests,
+      openReports,
+      pendingJobs,
+    },
+    registrationTrend,
+    actionQueue,
+    pendingQueue: actionQueue,
+    recentAudits: recentAudits.map(serializeAuditLog),
+  };
+}
+
+export async function getAdminAnalytics(period: PeriodQueryInput["period"]) {
+  const { startDate, buckets } = getPeriodRange(period);
+
+  const [
+    periodUsers,
+    pendingTotal,
+    statusGroups,
+    programGroups,
+    gradYearGroups,
+  ] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: Role.ALUMNI, createdAt: { gte: startDate } },
+      select: { createdAt: true, verificationStatus: true },
+    }),
+    prisma.user.count({
+      where: {
+        role: Role.ALUMNI,
+        verificationStatus: {
+          in: [
+            VerificationStatus.PENDING,
+            VerificationStatus.UNDER_REVIEW,
+            VerificationStatus.NEEDS_REVISION,
+          ],
+        },
+      },
+    }),
+    prisma.user.groupBy({
+      by: ["verificationStatus"],
+      where: { role: Role.ALUMNI },
+      _count: { _all: true },
+    }),
+    prisma.user.groupBy({
+      by: ["studyProgram"],
+      where: { role: Role.ALUMNI },
+      _count: { _all: true },
+    }),
+    prisma.user.groupBy({
+      by: ["graduationYear"],
+      where: { role: Role.ALUMNI, graduationYear: { not: null } },
+      _count: { _all: true },
+      orderBy: { graduationYear: "desc" },
+    }),
+  ]);
+
+  const totalRegistrationsInPeriod = periodUsers.length;
+  const approvedInPeriod = periodUsers.filter(
+    (u) => u.verificationStatus === VerificationStatus.APPROVED
+  ).length;
+  const rejectedInPeriod = periodUsers.filter(
+    (u) => u.verificationStatus === VerificationStatus.REJECTED
+  ).length;
+
+  const periodSeries = buckets.map((bucket) => {
+    const inBucket = periodUsers.filter(
+      (u) => u.createdAt >= bucket.start && u.createdAt <= bucket.end
+    );
+    return {
+      date: bucket.key,
+      label: bucket.label,
+      total: inBucket.length,
+      approved: inBucket.filter(
+        (u) => u.verificationStatus === VerificationStatus.APPROVED
+      ).length,
+      rejected: inBucket.filter(
+        (u) => u.verificationStatus === VerificationStatus.REJECTED
+      ).length,
+    };
+  });
+
+  return {
+    period,
+    totalRegistrationsInPeriod,
+    approvedInPeriod,
+    rejectedInPeriod,
+    pendingTotal,
+    byStatus: statusGroups.map((g) => ({
+      status: g.verificationStatus,
+      count: g._count._all,
+    })),
+    byStudyProgram: programGroups
+      .map((g) => ({
+        studyProgram: g.studyProgram,
+        count: g._count._all,
+      }))
+      .sort((a, b) => b.count - a.count),
+    byGraduationYear: gradYearGroups.map((g) => ({
+      graduationYear: g.graduationYear as number,
+      count: g._count._all,
+    })),
+    periodSeries,
+  };
+}
+
+export async function listAuditLogs(query: AuditLogsQueryInput) {
+  const andFilters: Prisma.AuditLogWhereInput[] = [];
+  if (query.action && query.action.trim().length > 0) {
+    andFilters.push({
+      action: { equals: query.action.trim(), mode: "insensitive" },
+    });
+  }
+  if (query.targetType && query.targetType.trim().length > 0) {
+    andFilters.push({
+      targetType: { equals: query.targetType.trim(), mode: "insensitive" },
+    });
+  }
+  if (query.actorId && query.actorId.trim().length > 0) {
+    andFilters.push({ actorId: query.actorId.trim() });
+  }
+  if (query.search && query.search.trim().length > 0) {
+    const q = query.search.trim();
+    andFilters.push({
+      OR: [
+        { summary: { contains: q, mode: "insensitive" } },
+        { actorEmail: { contains: q, mode: "insensitive" } },
+        { action: { contains: q, mode: "insensitive" } },
+        { targetType: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  const where: Prisma.AuditLogWhereInput =
+    andFilters.length > 0 ? { AND: andFilters } : {};
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, items] = await Promise.all([
+    prisma.auditLog.count({ where }),
+    prisma.auditLog.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  return {
+    items: items.map(serializeAuditLog),
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
+}
+
 export async function listAdminUsers(query: AdminUsersQueryInput) {
   const andFilters: Prisma.UserWhereInput[] = [];
 
@@ -123,8 +504,19 @@ export async function listAdminUsers(query: AdminUsersQueryInput) {
   if (query.verificationStatus) {
     andFilters.push({ verificationStatus: query.verificationStatus });
   }
+  if (query.accountStatus) {
+    andFilters.push({ accountStatus: query.accountStatus });
+  }
   if (query.academicStatus) {
     andFilters.push({ academicStatus: query.academicStatus });
+  }
+  if (query.studyProgram && query.studyProgram.trim().length > 0) {
+    andFilters.push({
+      studyProgram: { contains: query.studyProgram.trim(), mode: "insensitive" },
+    });
+  }
+  if (query.graduationYear !== undefined) {
+    andFilters.push({ graduationYear: query.graduationYear });
   }
   if (query.isActive !== undefined) {
     andFilters.push({ isActive: query.isActive });
@@ -159,7 +551,7 @@ export async function listAdminUsers(query: AdminUsersQueryInput) {
   const totalPages = Math.max(1, Math.ceil(total / query.limit));
 
   return {
-    items: users.map(sanitizeUser),
+    items: users.map(sanitizeAdminUser),
     meta: {
       page: query.page,
       limit: query.limit,
@@ -169,7 +561,85 @@ export async function listAdminUsers(query: AdminUsersQueryInput) {
   };
 }
 
-export async function createAdminUser(input: AdminCreateUserInput) {
+export async function getAdminUserDetail(userId: string) {
+  const [
+    user,
+    histories,
+    changeRequests,
+    recentAuditLogs,
+    threadsCount,
+    repliesCount,
+    jobsCount,
+    rsvpsCount,
+  ] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId } }),
+    prisma.registrationStatusHistory.findMany({
+      where: { userId },
+      include: {
+        changedBy: {
+          select: { id: true, fullName: true, email: true, role: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.profileChangeRequest.findMany({
+      where: { userId },
+      include: {
+        reviewedBy: {
+          select: { id: true, fullName: true, email: true, role: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.auditLog.findMany({
+      where: {
+        OR: [{ actorId: userId }, { targetType: "USER", targetId: userId }],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 15,
+    }),
+    prisma.thread.count({ where: { authorId: userId } }),
+    prisma.threadReply.count({ where: { authorId: userId } }),
+    prisma.jobPosting.count({ where: { referrerId: userId } }),
+    prisma.eventRsvp.count({ where: { userId } }),
+  ]);
+
+  if (!user) {
+    throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
+  }
+
+  return {
+    user: sanitizeAdminUser(user),
+    registrationHistory: histories.map((h) =>
+      serializeRegistrationHistory(h, { includeInternalNote: true })
+    ),
+    changeRequests: changeRequests.map(serializeProfileChangeRequest),
+    recentAuditLogs: recentAuditLogs.map(serializeAuditLog),
+    counts: {
+      threads: threadsCount,
+      replies: repliesCount,
+      jobs: jobsCount,
+      rsvps: rsvpsCount,
+    },
+  };
+}
+
+export async function createAdminUser(
+  input: AdminCreateUserInput,
+  actor: User,
+  ipAddress: string | null = null
+) {
+  if (
+    input.role !== Role.ALUMNI &&
+    !hasPermission(actor.role, "users.role")
+  ) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk menetapkan peran administrator."
+    );
+  }
+
   const existing = await prisma.user.findFirst({
     where: {
       OR: [{ email: input.email }, { nim: input.nim }],
@@ -192,39 +662,75 @@ export async function createAdminUser(input: AdminCreateUserInput) {
     ? VerificationStatus.APPROVED
     : (input.verificationStatus ?? VerificationStatus.PENDING);
 
-  const created = await prisma.user.create({
-    data: {
-      nim: input.nim,
-      email: input.email,
-      passwordHash,
-      fullName: input.fullName,
-      cohortYear: input.cohortYear,
-      university: input.university,
-      faculty: input.faculty,
-      studyProgram: input.studyProgram,
-      concentration: input.concentration ?? null,
-      academicStatus: input.academicStatus,
-      role: input.role,
-      roleTitle: input.roleTitle ?? null,
-      company: input.company ?? null,
-      city: input.city ?? null,
-      phone: input.phone ?? null,
-      linkedinUrl: input.linkedinUrl ?? null,
-      bio: input.bio ?? null,
-      accountStatus: input.isActive ? AccountStatus.ACTIVE : AccountStatus.INACTIVE,
-      isActive: input.isActive,
-      isVerified: resolvedVerified,
-      verificationStatus: resolvedStatus,
-      emailVerifiedAt: resolvedVerified ? new Date() : null,
-    },
+  const resolvedAccountStatus =
+    input.accountStatus ??
+    (input.isActive ? AccountStatus.ACTIVE : AccountStatus.INACTIVE);
+  const resolvedActive = resolvedAccountStatus === AccountStatus.ACTIVE;
+
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        nim: input.nim,
+        email: input.email,
+        passwordHash,
+        fullName: input.fullName,
+        cohortYear: input.cohortYear,
+        graduationYear: input.graduationYear ?? null,
+        university: input.university,
+        faculty: input.faculty,
+        studyProgram: input.studyProgram,
+        concentration: input.concentration ?? null,
+        academicStatus: input.academicStatus,
+        role: input.role,
+        roleTitle: input.roleTitle ?? null,
+        company: input.company ?? null,
+        city: input.city ?? null,
+        phone: input.phone ?? null,
+        linkedinUrl: input.linkedinUrl ?? null,
+        bio: input.bio ?? null,
+        accountStatus: resolvedAccountStatus,
+        isActive: resolvedActive,
+        isVerified: resolvedVerified,
+        verificationStatus: resolvedStatus,
+        internalAdminNote: input.internalAdminNote ?? null,
+        emailVerifiedAt: resolvedVerified ? new Date() : null,
+      },
+    });
+
+    await tx.registrationStatusHistory.create({
+      data: {
+        userId: user.id,
+        fromStatus: null,
+        toStatus: resolvedStatus,
+        changedById: actor.id,
+        reason: "Akun dibuat oleh administrator.",
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "USER_CREATED",
+        targetType: "USER",
+        targetId: user.id,
+        summary: `Admin membuat akun ${user.fullName} (${user.email}, role=${user.role}).`,
+        metadata: { role: user.role, verificationStatus: resolvedStatus },
+        ipAddress,
+      },
+      tx
+    );
+
+    return user;
   });
 
-  return sanitizeUser(created);
+  return sanitizeAdminUser(created);
 }
 
 export async function updateAdminUser(
   userId: string,
-  input: AdminUpdateUserInput
+  input: AdminUpdateUserInput,
+  actor: User,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.user.findUnique({
     where: { id: userId },
@@ -233,24 +739,50 @@ export async function updateAdminUser(
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
   }
 
+  if (
+    input.role !== undefined &&
+    input.role !== existing.role &&
+    !hasPermission(actor.role, "users.role")
+  ) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk mengubah peran pengguna."
+    );
+  }
+
   const data: Prisma.UserUpdateInput = {};
 
   if (input.fullName !== undefined) data.fullName = input.fullName;
   if (input.nim !== undefined) data.nim = input.nim;
   if (input.email !== undefined) data.email = input.email;
   if (input.cohortYear !== undefined) data.cohortYear = input.cohortYear;
+  if (input.graduationYear !== undefined) data.graduationYear = input.graduationYear;
   if (input.university !== undefined) data.university = input.university;
   if (input.faculty !== undefined) data.faculty = input.faculty;
   if (input.studyProgram !== undefined) data.studyProgram = input.studyProgram;
   if (input.concentration !== undefined) data.concentration = input.concentration;
   if (input.academicStatus !== undefined) data.academicStatus = input.academicStatus;
   if (input.role !== undefined) data.role = input.role;
-  if (input.isActive !== undefined) {
+  if (input.internalAdminNote !== undefined)
+    data.internalAdminNote = input.internalAdminNote;
+
+  if (input.accountStatus !== undefined) {
+    data.accountStatus = input.accountStatus;
+    data.isActive = input.accountStatus === AccountStatus.ACTIVE;
+    if (input.accountStatus === AccountStatus.SUSPENDED) {
+      data.suspendedAt = existing.suspendedAt ?? new Date();
+    } else {
+      data.suspendReason = null;
+      data.suspendedAt = null;
+    }
+  } else if (input.isActive !== undefined) {
     data.isActive = input.isActive;
     data.accountStatus = input.isActive
       ? AccountStatus.ACTIVE
       : AccountStatus.INACTIVE;
   }
+
   if (input.verificationNote !== undefined)
     data.verificationNote = input.verificationNote;
   if (input.roleTitle !== undefined) data.roleTitle = input.roleTitle;
@@ -291,15 +823,174 @@ export async function updateAdminUser(
     }
   }
 
-  const updated = await prisma.user.update({
-    where: { id: userId },
-    data,
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.user.update({
+      where: { id: userId },
+      data,
+    });
+
+    if (
+      saved.accountStatus !== AccountStatus.ACTIVE ||
+      !saved.isActive
+    ) {
+      await tx.session.deleteMany({ where: { userId } });
+    }
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "USER_UPDATED",
+        targetType: "USER",
+        targetId: userId,
+        summary: `Admin memperbarui data pengguna ${saved.fullName} (${saved.nim}).`,
+        ipAddress,
+      },
+      tx
+    );
+
+    return saved;
   });
 
-  return sanitizeUser(updated);
+  return sanitizeAdminUser(updated);
 }
 
-export async function deleteAdminUser(userId: string, actor: User) {
+export async function updateUserAccountStatus(
+  userId: string,
+  actor: User,
+  input: UpdateAccountStatusInput,
+  ipAddress: string | null = null
+) {
+  if (userId === actor.id && input.accountStatus !== AccountStatus.ACTIVE) {
+    throw new AppError(
+      400,
+      "CANNOT_MODIFY_OWN_ACCOUNT_STATUS",
+      "Anda tidak dapat menonaktifkan atau menangguhkan akun Anda sendiri."
+    );
+  }
+
+  const existing = await prisma.user.findUnique({ where: { id: userId } });
+  if (!existing) {
+    throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
+  }
+
+  const isActive = input.accountStatus === AccountStatus.ACTIVE;
+  const suspendReason =
+    input.accountStatus === AccountStatus.SUSPENDED
+      ? (input.reason ?? null)
+      : null;
+  const suspendedAt =
+    input.accountStatus === AccountStatus.SUSPENDED ? new Date() : null;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.user.update({
+      where: { id: userId },
+      data: {
+        accountStatus: input.accountStatus,
+        isActive,
+        suspendReason,
+        suspendedAt,
+      },
+    });
+
+    if (!isActive) {
+      await tx.session.deleteMany({ where: { userId } });
+    }
+
+    await tx.notification.create({
+      data: {
+        userId,
+        title: `Status Akun: ${input.accountStatus}`,
+        detail:
+          input.accountStatus === AccountStatus.ACTIVE
+            ? "Akun Anda kembali aktif dan dapat digunakan."
+            : input.reason
+              ? `Status akun Anda diubah menjadi ${input.accountStatus}: ${input.reason}`
+              : `Status akun Anda diubah menjadi ${input.accountStatus}.`,
+        linkUrl: "/profil",
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "USER_ACCOUNT_STATUS_CHANGED",
+        targetType: "USER",
+        targetId: userId,
+        summary: `Status akun ${saved.fullName} (${saved.nim}) diubah dari ${existing.accountStatus} ke ${input.accountStatus}.`,
+        metadata: {
+          fromAccountStatus: existing.accountStatus,
+          toAccountStatus: input.accountStatus,
+          reason: input.reason ?? null,
+        },
+        ipAddress,
+      },
+      tx
+    );
+
+    return saved;
+  });
+
+  return sanitizeAdminUser(updated);
+}
+
+export async function updateUserRole(
+  userId: string,
+  actor: User,
+  input: UpdateUserRoleInput,
+  ipAddress: string | null = null
+) {
+  if (userId === actor.id) {
+    throw new AppError(
+      400,
+      "CANNOT_CHANGE_OWN_ROLE",
+      "Anda tidak dapat mengubah peran akun Anda sendiri."
+    );
+  }
+
+  const existing = await prisma.user.findUnique({ where: { id: userId } });
+  if (!existing) {
+    throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.user.update({
+      where: { id: userId },
+      data: { role: input.role },
+    });
+
+    await tx.notification.create({
+      data: {
+        userId,
+        title: "Pembaruan Peran Akun",
+        detail: `Peran akun Anda diperbarui menjadi ${input.role}.`,
+        linkUrl: "/profil",
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "USER_ROLE_CHANGED",
+        targetType: "USER",
+        targetId: userId,
+        summary: `Peran ${saved.fullName} (${saved.email}) diubah dari ${existing.role} menjadi ${input.role}.`,
+        metadata: { fromRole: existing.role, toRole: input.role },
+        ipAddress,
+      },
+      tx
+    );
+
+    return saved;
+  });
+
+  return sanitizeAdminUser(updated);
+}
+
+export async function deleteAdminUser(
+  userId: string,
+  actor: User,
+  ipAddress: string | null = null
+) {
   if (userId === actor.id) {
     throw new AppError(
       400,
@@ -315,8 +1006,22 @@ export async function deleteAdminUser(userId: string, actor: User) {
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
   }
 
-  await prisma.user.delete({
-    where: { id: userId },
+  await prisma.$transaction(async (tx) => {
+    await tx.user.delete({
+      where: { id: userId },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "USER_DELETED",
+        targetType: "USER",
+        targetId: userId,
+        summary: `Admin menghapus akun ${existing.fullName} (${existing.email}, NIM ${existing.nim}).`,
+        ipAddress,
+      },
+      tx
+    );
   });
 
   if (existing.verificationDocPath) {
@@ -329,60 +1034,83 @@ export async function deleteAdminUser(userId: string, actor: User) {
   }
 }
 
-export async function reviewUserVerification(
-  userId: string,
-  input: ReviewVerificationInput
-) {
-  const existing = await prisma.user.findUnique({
-    where: { id: userId },
+export async function listAdminAccounts() {
+  const admins = await prisma.user.findMany({
+    where: {
+      role: { in: [...ADMIN_ROLES] },
+    },
+    orderBy: [{ createdAt: "asc" }],
   });
-  if (!existing) {
-    throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
+
+  return admins.map(sanitizeAdminUser);
+}
+
+export async function createAdminAccount(
+  input: CreateAdminAccountInput,
+  actor: User,
+  ipAddress: string | null = null
+) {
+  const existing = await prisma.user.findFirst({
+    where: {
+      OR: [{ email: input.email }, { nim: input.nim }],
+    },
+    select: { email: true, nim: true },
+  });
+
+  if (existing) {
+    if (existing.email === input.email) {
+      throw new AppError(409, "EMAIL_EXISTS", "Email sudah terdaftar.");
+    }
+    throw new AppError(409, "NIM_EXISTS", "NIM sudah terdaftar.");
   }
 
-  const isApproved = input.decision === "APPROVE";
-  const nextStatus = isApproved
-    ? VerificationStatus.APPROVED
-    : VerificationStatus.REJECTED;
-  const nextNote = isApproved
-    ? (input.note ?? null)
-    : (input.note ??
-      "Dokumen verifikasi ditolak. Silakan unggah ulang dokumen yang jelas.");
+  const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+  const now = new Date();
 
-  const updated = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.update({
-      where: { id: userId },
+  const created = await prisma.$transaction(async (tx) => {
+    const adminUser = await tx.user.create({
       data: {
-        verificationStatus: nextStatus,
-        isVerified: isApproved,
-        verificationNote: nextNote,
-        ...(isApproved && !existing.emailVerifiedAt
-          ? { emailVerifiedAt: new Date() }
-          : {}),
+        nim: input.nim,
+        email: input.email,
+        passwordHash,
+        fullName: input.fullName,
+        cohortYear: now.getFullYear(),
+        university: "Universitas Widyatama",
+        faculty: "Fakultas Teknik",
+        studyProgram: "Sistem Informasi",
+        academicStatus: AcademicStatus.ALUMNI,
+        role: input.role,
+        roleTitle: input.roleTitle ?? input.role,
+        company: "Universitas Widyatama",
+        emailVerifiedAt: now,
+        isVerified: true,
+        verificationStatus: VerificationStatus.APPROVED,
+        accountStatus: AccountStatus.ACTIVE,
+        isActive: true,
       },
     });
 
-    await tx.notification.create({
-      data: {
-        userId: user.id,
-        title: isApproved
-          ? "Verifikasi Akun Disetujui"
-          : "Verifikasi Akun Ditolak",
-        detail: isApproved
-          ? "Akun mahasiswa/alumni Anda telah diverifikasi oleh administrator."
-          : `Verifikasi dokumen Anda ditolak: ${nextNote}`,
-        linkUrl: "/profil",
+    await recordAuditLog(
+      {
+        actor,
+        action: "ADMIN_ACCOUNT_CREATED",
+        targetType: "USER",
+        targetId: adminUser.id,
+        summary: `Admin baru ${adminUser.fullName} (${adminUser.email}) dibuat dengan peran ${adminUser.role}.`,
+        metadata: { role: adminUser.role },
+        ipAddress,
       },
-    });
+      tx
+    );
 
-    return user;
+    return adminUser;
   });
 
-  return sanitizeUser(updated);
+  return sanitizeAdminUser(created);
 }
 
 export async function resolveVerificationDocument(userId: string, actor: User) {
-  if (!isAdminRole(actor.role) && actor.id !== userId) {
+  if (!hasPermission(actor.role, "registrations.read") && actor.id !== userId) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -473,7 +1201,11 @@ export async function listRegistry(query: RegistryQueryInput) {
   };
 }
 
-export async function createRegistryEntry(input: CreateRegistryInput) {
+export async function createRegistryEntry(
+  input: CreateRegistryInput,
+  actor: User,
+  ipAddress: string | null = null
+) {
   const existing = await prisma.academicRegistry.findUnique({
     where: { nim: input.nim },
   });
@@ -485,15 +1217,32 @@ export async function createRegistryEntry(input: CreateRegistryInput) {
     );
   }
 
-  const created = await prisma.academicRegistry.create({
-    data: {
-      nim: input.nim,
-      fullName: input.fullName,
-      university: input.university,
-      studyProgram: input.studyProgram,
-      cohortYear: input.cohortYear,
-      academicStatus: input.academicStatus,
-    },
+  const created = await prisma.$transaction(async (tx) => {
+    const row = await tx.academicRegistry.create({
+      data: {
+        nim: input.nim,
+        fullName: input.fullName,
+        university: input.university,
+        studyProgram: input.studyProgram,
+        cohortYear: input.cohortYear,
+        graduationYear: input.graduationYear ?? null,
+        academicStatus: input.academicStatus,
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "REGISTRY_CREATED",
+        targetType: "ACADEMIC_REGISTRY",
+        targetId: row.id,
+        summary: `Admin menambahkan NIM ${row.nim} (${row.fullName}) ke Data Induk Akademik.`,
+        ipAddress,
+      },
+      tx
+    );
+
+    return row;
   });
 
   return {
@@ -502,7 +1251,11 @@ export async function createRegistryEntry(input: CreateRegistryInput) {
   };
 }
 
-export async function deleteRegistryEntry(id: string) {
+export async function deleteRegistryEntry(
+  id: string,
+  actor: User,
+  ipAddress: string | null = null
+) {
   const existing = await prisma.academicRegistry.findUnique({
     where: { id },
   });
@@ -514,8 +1267,22 @@ export async function deleteRegistryEntry(id: string) {
     );
   }
 
-  await prisma.academicRegistry.delete({
-    where: { id },
+  await prisma.$transaction(async (tx) => {
+    await tx.academicRegistry.delete({
+      where: { id },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "REGISTRY_DELETED",
+        targetType: "ACADEMIC_REGISTRY",
+        targetId: id,
+        summary: `Admin menghapus NIM ${existing.nim} (${existing.fullName}) dari Data Induk Akademik.`,
+        ipAddress,
+      },
+      tx
+    );
   });
 }
 
@@ -534,6 +1301,7 @@ function mapUserToExportRow(user: User): Array<string | number> {
     user.email,
     user.academicStatus,
     user.cohortYear,
+    user.graduationYear ?? "",
     user.university,
     user.faculty,
     user.studyProgram,
@@ -541,21 +1309,31 @@ function mapUserToExportRow(user: User): Array<string | number> {
     user.role,
     user.verificationStatus,
     user.emailVerifiedAt ? "Ya" : "Belum",
-    user.isActive ? "Aktif" : "Nonaktif",
+    user.accountStatus,
     user.roleTitle ?? "",
     user.company ?? "",
     user.city ?? "",
   ];
 }
 
-export async function exportUsersData(query: ExportUsersQueryInput) {
+export async function exportUsersData(
+  query: ExportUsersQueryInput,
+  actor: User,
+  ipAddress: string | null = null
+) {
   const andFilters: Prisma.UserWhereInput[] = [];
 
   if (query.verificationStatus) {
     andFilters.push({ verificationStatus: query.verificationStatus });
   }
+  if (query.accountStatus) {
+    andFilters.push({ accountStatus: query.accountStatus });
+  }
   if (query.cohort !== undefined) {
     andFilters.push({ cohortYear: query.cohort });
+  }
+  if (query.graduationYear !== undefined) {
+    andFilters.push({ graduationYear: query.graduationYear });
   }
   if (query.academicStatus) {
     andFilters.push({ academicStatus: query.academicStatus });
@@ -578,6 +1356,18 @@ export async function exportUsersData(query: ExportUsersQueryInput) {
   const users = await prisma.user.findMany({
     where,
     orderBy: [{ cohortYear: "desc" }, { fullName: "asc" }],
+  });
+
+  await recordAuditLog({
+    actor,
+    action: "EXPORT_USERS",
+    targetType: "EXPORT",
+    summary: `Admin mengekspor ${users.length} data pengguna ke format ${query.format.toUpperCase()}.`,
+    metadata: {
+      format: query.format,
+      exportedCount: users.length,
+    },
+    ipAddress,
   });
 
   const rows = users.map(mapUserToExportRow);
