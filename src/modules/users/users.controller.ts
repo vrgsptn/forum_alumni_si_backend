@@ -6,11 +6,16 @@ import { sanitizeUser } from "../../utils/userSerializer";
 import {
   changePasswordSchema,
   directoryQuerySchema,
+  resubmitVerificationSchema,
+  updatePrivacySchema,
   updateProfileSchema,
 } from "./users.schema";
 import {
   changeMyPassword,
+  getMyRegistrationHistory,
   getUsersDirectory,
+  resubmitMyVerification,
+  updateMyPrivacy,
   updateMyProfile,
   uploadVerificationDocument,
 } from "./users.service";
@@ -29,6 +34,61 @@ export async function updateMeController(req: Request, res: Response) {
     data: { user },
     message: "Profil berhasil diperbarui.",
   });
+}
+
+export async function updatePrivacyController(req: Request, res: Response) {
+  const parsed = updatePrivacySchema.parse(req.body);
+  const user = await updateMyPrivacy(req.user!.id, parsed);
+
+  return sendSuccess(res, 200, {
+    data: { user },
+    message: "Pengaturan privasi direktori berhasil diperbarui.",
+  });
+}
+
+export async function getRegistrationHistoryController(
+  req: Request,
+  res: Response
+) {
+  const items = await getMyRegistrationHistory(req.user!.id);
+
+  return sendSuccess(res, 200, {
+    data: items,
+  });
+}
+
+export async function resubmitVerificationController(
+  req: Request,
+  res: Response
+) {
+  const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
+  const uploadedFile =
+    req.file ||
+    filesMap?.verificationDocument?.[0] ||
+    filesMap?.document?.[0];
+
+  try {
+    const parsed = resubmitVerificationSchema.parse(req.body ?? {});
+    const relativePath = uploadedFile
+      ? `${env.UPLOAD_DIR}/${uploadedFile.filename}`
+      : null;
+    const user = await resubmitMyVerification(
+      req.user!,
+      parsed,
+      relativePath,
+      req.ip ?? null
+    );
+
+    return sendSuccess(res, 200, {
+      data: { user },
+      message: "Data dan dokumen verifikasi berhasil dikirim ulang untuk ditinjau.",
+    });
+  } catch (err) {
+    if (uploadedFile) {
+      await fs.promises.unlink(uploadedFile.path).catch(() => undefined);
+    }
+    throw err;
+  }
 }
 
 export async function changePasswordController(req: Request, res: Response) {

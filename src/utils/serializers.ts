@@ -1,12 +1,16 @@
 import type {
   Announcement,
+  AuditLog,
   Category,
   Event,
   JobPosting,
   Notification,
+  ProfileChangeRequest,
+  RegistrationStatusHistory,
   Thread,
   ThreadReply,
   User,
+  UserReport,
 } from "@prisma/client";
 
 export type SafeAuthorSource = Pick<
@@ -201,9 +205,130 @@ export function serializeJobPosting(
     description: job.description,
     applicationUrl: job.applicationUrl,
     isActive: job.isActive,
+    moderationStatus: job.moderationStatus,
+    moderationNote: job.moderationNote,
+    moderatedById: job.moderatedById,
+    moderatedAt: job.moderatedAt ? job.moderatedAt.toISOString() : null,
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
     referrer: sanitizeAuthorSummary(job.referrer),
+  };
+}
+
+export function serializeRegistrationHistory(
+  entry: RegistrationStatusHistory & {
+    changedBy?: Pick<User, "id" | "fullName" | "email" | "role"> | null;
+  },
+  options: { includeInternalNote?: boolean } = {}
+) {
+  return {
+    id: entry.id,
+    userId: entry.userId,
+    fromStatus: entry.fromStatus,
+    toStatus: entry.toStatus,
+    changedById: entry.changedById,
+    changedBy: entry.changedBy
+      ? {
+          id: entry.changedBy.id,
+          fullName: entry.changedBy.fullName,
+          email: entry.changedBy.email,
+          role: entry.changedBy.role,
+        }
+      : null,
+    reason: entry.reason,
+    ...(options.includeInternalNote ? { internalNote: entry.internalNote } : {}),
+    createdAt: entry.createdAt.toISOString(),
+  };
+}
+
+export function serializeProfileChangeRequest(
+  reqItem: ProfileChangeRequest & {
+    user?: SafeAuthorSource & { email?: string };
+    reviewedBy?: Pick<User, "id" | "fullName" | "email" | "role"> | null;
+  }
+) {
+  return {
+    id: reqItem.id,
+    userId: reqItem.userId,
+    type: reqItem.type,
+    payload: reqItem.payload,
+    reason: reqItem.reason,
+    status: reqItem.status,
+    reviewedById: reqItem.reviewedById,
+    reviewedBy: reqItem.reviewedBy
+      ? {
+          id: reqItem.reviewedBy.id,
+          fullName: reqItem.reviewedBy.fullName,
+          email: reqItem.reviewedBy.email,
+          role: reqItem.reviewedBy.role,
+        }
+      : null,
+    reviewNote: reqItem.reviewNote,
+    reviewedAt: reqItem.reviewedAt ? reqItem.reviewedAt.toISOString() : null,
+    createdAt: reqItem.createdAt.toISOString(),
+    updatedAt: reqItem.updatedAt.toISOString(),
+    ...(reqItem.user
+      ? {
+          user: {
+            ...sanitizeAuthorSummary(reqItem.user),
+            ...(reqItem.user.email ? { email: reqItem.user.email } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export function serializeUserReport(
+  report: UserReport & {
+    reporter?: SafeAuthorSource & { email?: string };
+    assignedTo?: Pick<User, "id" | "fullName" | "email" | "role"> | null;
+  }
+) {
+  return {
+    id: report.id,
+    reporterId: report.reporterId,
+    targetType: report.targetType,
+    targetId: report.targetId,
+    subject: report.subject,
+    description: report.description,
+    status: report.status,
+    assignedToId: report.assignedToId,
+    assignedTo: report.assignedTo
+      ? {
+          id: report.assignedTo.id,
+          fullName: report.assignedTo.fullName,
+          email: report.assignedTo.email,
+          role: report.assignedTo.role,
+        }
+      : null,
+    resolutionNote: report.resolutionNote,
+    resolvedAt: report.resolvedAt ? report.resolvedAt.toISOString() : null,
+    createdAt: report.createdAt.toISOString(),
+    updatedAt: report.updatedAt.toISOString(),
+    ...(report.reporter
+      ? {
+          reporter: {
+            ...sanitizeAuthorSummary(report.reporter),
+            ...(report.reporter.email ? { email: report.reporter.email } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export function serializeAuditLog(log: AuditLog) {
+  return {
+    id: log.id,
+    actorId: log.actorId,
+    actorEmail: log.actorEmail,
+    actorRole: log.actorRole,
+    action: log.action,
+    targetType: log.targetType,
+    targetId: log.targetId,
+    summary: log.summary,
+    metadata: log.metadata,
+    ipAddress: log.ipAddress,
+    createdAt: log.createdAt.toISOString(),
   };
 }
 

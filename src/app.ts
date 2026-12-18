@@ -14,6 +14,8 @@ import { categoriesRouter } from "./modules/categories/categories.routes";
 import { eventsRouter } from "./modules/events/events.routes";
 import { jobsRouter } from "./modules/jobs/jobs.routes";
 import { notificationsRouter } from "./modules/notifications/notifications.routes";
+import { reportsRouter } from "./modules/reports/reports.routes";
+import { requestsRouter } from "./modules/requests/requests.routes";
 import { threadsRouter } from "./modules/threads/threads.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { sendError, sendSuccess } from "./utils/response";
@@ -71,6 +73,8 @@ export function createApp() {
   app.use("/api/jobs", jobsRouter);
   app.use("/api/announcements", announcementsRouter);
   app.use("/api/notifications", notificationsRouter);
+  app.use("/api/requests", requestsRouter);
+  app.use("/api/reports", reportsRouter);
   app.use("/api/admin", adminRouter);
 
   app.use(notFoundHandler);
