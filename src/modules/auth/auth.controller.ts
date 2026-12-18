@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import type { Request, Response } from "express";
+import { VerificationStatus } from "@prisma/client";
 import { env } from "../../config/env";
 import { sendSuccess } from "../../utils/response";
 import { sanitizeUser } from "../../utils/userSerializer";
@@ -13,6 +14,7 @@ import {
 } from "./auth.schema";
 import {
   forgotPassword,
+  loginAdmin,
   loginUser,
   logoutSession,
   registerUser,
@@ -58,9 +60,9 @@ export async function verifyEmailController(req: Request, res: Response) {
   return sendSuccess(res, 200, {
     data: result,
     message:
-      result.verificationStatus === "VERIFIED"
-        ? "Email berhasil diverifikasi dan status keanggotaan Anda otomatis terverifikasi."
-        : "Email berhasil diverifikasi. Status keanggotaan Anda menunggu peninjauan admin.",
+      result.verificationStatus === VerificationStatus.APPROVED
+        ? "Email berhasil diverifikasi dan status keanggotaan Anda otomatis disetujui."
+        : "Email berhasil diverifikasi. Status keanggotaan Anda menunggu peninjauan tim verifikator.",
   });
 }
 
@@ -90,6 +92,25 @@ export async function loginController(req: Request, res: Response) {
   return sendSuccess(res, 200, {
     data: { user: result.user },
     message: "Login berhasil.",
+  });
+}
+
+export async function adminLoginController(req: Request, res: Response) {
+  const parsed = loginSchema.parse(req.body);
+  const result = await loginAdmin(parsed, {
+    ipAddress: req.ip ?? null,
+    userAgent: req.get("user-agent") ?? null,
+  });
+
+  res.cookie(
+    env.SESSION_COOKIE_NAME,
+    result.rawSessionToken,
+    getCookieOptions(result.ttlMs)
+  );
+
+  return sendSuccess(res, 200, {
+    data: { user: result.user },
+    message: "Login administrator berhasil.",
   });
 }
 

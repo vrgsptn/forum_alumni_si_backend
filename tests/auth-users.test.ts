@@ -47,17 +47,20 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
   const unregTestEmail = "citra.test@student.itb.ac.id";
   const unregTestNim = "2406999999";
 
+  const disallowedEmail = "someone@disallowed-mail.example";
+  const disallowedNim = "2406999888";
+
   beforeAll(async () => {
     await cleanupTestUsers(
-      [registryTestEmail, unregTestEmail],
-      [registryTestNim, unregTestNim]
+      [registryTestEmail, unregTestEmail, disallowedEmail],
+      [registryTestNim, unregTestNim, disallowedNim]
     );
   });
 
   afterAll(async () => {
     await cleanupTestUsers(
-      [registryTestEmail, unregTestEmail],
-      [registryTestNim, unregTestNim]
+      [registryTestEmail, unregTestEmail, disallowedEmail],
+      [registryTestNim, unregTestNim, disallowedNim]
     );
     await prisma.$disconnect();
   });
@@ -73,13 +76,13 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
   it("POST /api/auth/register rejects disallowed email domains", async () => {
     const res = await request(app).post("/api/auth/register").send({
       fullName: "Test User",
-      nim: "2406999888",
+      nim: disallowedNim,
       cohortYear: 2024,
       university: "Universitas Widyatama",
       faculty: "Fakultas Teknik",
       studyProgram: "Sistem Informasi",
       academicStatus: "STUDENT",
-      email: "someone@gmail.com",
+      email: disallowedEmail,
       password: "Password#123",
       confirmPassword: "Password#123",
     });
@@ -108,7 +111,9 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(regRes.body.success).toBe(true);
     expect(regRes.body.data.requiresEmailVerification).toBe(true);
     expect(regRes.body.data.registryMatched).toBe(true);
-    expect(regRes.body.data.user.verificationStatus).toBe("UNVERIFIED");
+    expect(regRes.body.data.user.verificationStatus).toBe("PENDING");
+    expect(regRes.body.data.user.accountStatus).toBe("ACTIVE");
+    expect(regRes.body.data.user.internalAdminNote).toBeUndefined();
     expect(JSON.stringify(regRes.body)).not.toContain("passwordHash");
 
     // Login before email verification returns 403 EMAIL_NOT_VERIFIED with details.email
@@ -128,7 +133,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(badOtp.status).toBe(400);
     expect(badOtp.body.error.code).toBe("INVALID_OTP");
 
-    // Correct OTP from dev-outbox verifies email & auto-sets VERIFIED via AcademicRegistry
+    // Correct OTP from dev-outbox verifies email & auto-sets APPROVED via AcademicRegistry
     const { otp } = extractLatestOtpAndTokenForEmail(registryTestEmail);
     expect(otp).toMatch(/^\d{6}$/);
 
@@ -137,7 +142,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
       otp,
     });
     expect(verifyRes.status).toBe(200);
-    expect(verifyRes.body.data.verificationStatus).toBe("VERIFIED");
+    expect(verifyRes.body.data.verificationStatus).toBe("APPROVED");
     expect(verifyRes.body.data.user.isVerified).toBe(true);
     expect(verifyRes.body.data.user.emailVerifiedAt).toBeTruthy();
 
@@ -202,7 +207,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(lockedRes.body.error.code).toBe("ACCOUNT_LOCKED");
   });
 
-  it("Unmatched NIM sets PENDING_REVIEW and supports KTM upload + forgot/reset password", async () => {
+  it("Unmatched NIM sets PENDING and supports KTM upload + forgot/reset password", async () => {
     // Register with multipart + fake PNG buffer
     const regRes = await request(app)
       .post("/api/auth/register")
@@ -243,7 +248,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
       .post("/api/auth/verify-email")
       .send({ token });
     expect(verifyRes.status).toBe(200);
-    expect(verifyRes.body.data.verificationStatus).toBe("PENDING_REVIEW");
+    expect(verifyRes.body.data.verificationStatus).toBe("PENDING");
     expect(verifyRes.body.data.user.isVerified).toBe(false);
 
     // Login, upload new KTM document, change password, forgot & reset password
@@ -261,7 +266,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
         contentType: "application/pdf",
       });
     expect(uploadRes.status).toBe(200);
-    expect(uploadRes.body.data.user.verificationStatus).toBe("PENDING_REVIEW");
+    expect(uploadRes.body.data.user.verificationStatus).toBe("PENDING");
     const newDocRelPath = uploadRes.body.data.user.verificationDocPath as string;
     expect(newDocRelPath).toMatch(/\.pdf$/);
 
@@ -329,5 +334,46 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     });
     expect(loginRes.status).toBe(200);
     expect(loginRes.body.data.user.fullName).toBe("Raka Pradipta");
+    expect(loginRes.body.data.user.permissions).toEqual([]);
+  });
+
+  it("POST /api/auth/admin-login enforces RBAC, rejects ALUMNI, and blocks SUSPENDED accounts", async () => {
+    // Non-admin cannot use admin-login
+    const alumniAttempt = await request(app).post("/api/auth/admin-login").send({
+      identifier: "raka.pradipta@widyatama.ac.id",
+      password: "Widyatama#2026",
+    });
+    expect(alumniAttempt.status).toBe(403);
+    expect(alumniAttempt.body.error.code).toBe("ADMIN_REQUIRED");
+
+    // Verifikator can use admin-login and receives role permissions (without export.data)
+    const verifikatorRes = await request(app).post("/api/auth/admin-login").send({
+      identifier: "verifikator.si@widyatama.ac.id",
+      password: "AdminWidyatama#2026",
+    });
+    expect(verifikatorRes.status).toBe(200);
+    expect(verifikatorRes.body.data.user.role).toBe("ADMIN_VERIFIKATOR");
+    expect(verifikatorRes.body.data.user.permissions).toContain("registrations.review");
+    expect(verifikatorRes.body.data.user.permissions).not.toContain("export.data");
+
+    // Suspended account cannot log in (403 ACCOUNT_SUSPENDED with suspendReason)
+    const suspendedAttempt = await request(app).post("/api/auth/login").send({
+      identifier: "citra.lestari@widyatama.ac.id",
+      password: "Widyatama#2026",
+    });
+    expect(suspendedAttempt.status).toBe(403);
+    expect(suspendedAttempt.body.error.code).toBe("ACCOUNT_SUSPENDED");
+    expect(suspendedAttempt.body.error.details.suspendReason).toBeTruthy();
+
+    // CSRF protection blocks forged cross-origin POST
+    const csrfBlocked = await request(app)
+      .post("/api/auth/login")
+      .set("Origin", "https://evil.example.com")
+      .send({
+        identifier: "raka.pradipta@widyatama.ac.id",
+        password: "Widyatama#2026",
+      });
+    expect(csrfBlocked.status).toBe(403);
+    expect(csrfBlocked.body.error.code).toBe("CSRF_FORBIDDEN");
   });
 });

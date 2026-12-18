@@ -1,5 +1,6 @@
-import { Prisma, Role, type User } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { hasPermission, isAdminRole } from "../../config/permissions";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeEvent } from "../../utils/serializers";
 import type { CreateEventInput, UpdateEventInput } from "./events.schema";
@@ -33,7 +34,7 @@ export async function listEvents(currentUserId?: string) {
 }
 
 export async function createEvent(user: User, input: CreateEventInput) {
-  if (user.role !== Role.ADMIN && !user.isVerified) {
+  if (!isAdminRole(user.role) && !user.isVerified) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -68,7 +69,7 @@ export async function updateEvent(
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 
-  if (existing.creatorId !== user.id && user.role !== Role.ADMIN) {
+  if (existing.creatorId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -99,7 +100,7 @@ export async function deleteEvent(eventId: string, user: User) {
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 
-  if (existing.creatorId !== user.id && user.role !== Role.ADMIN) {
+  if (existing.creatorId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",

@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import {
+  AccountStatus,
   VerificationStatus,
   VerificationTokenType,
   type AcademicRegistry,
@@ -7,6 +8,8 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
+import { isAdminRole } from "../../config/permissions";
+import { recordAuditLog } from "../../utils/audit";
 import {
   generateOtp6,
   generateRandomTokenHex,
@@ -14,7 +17,12 @@ import {
   normalizeComparisonText,
   sha256,
 } from "../../utils/crypto";
-import { sendPasswordResetEmail, sendVerificationEmail } from "../../utils/mailer";
+import {
+  sendPasswordResetEmail,
+  sendRegistrationApprovedEmail,
+  sendRegistrationReceivedEmail,
+  sendVerificationEmail,
+} from "../../utils/mailer";
 import { AppError } from "../../utils/response";
 import { sanitizeUser } from "../../utils/userSerializer";
 import type {
@@ -75,6 +83,144 @@ async function createAndSendEmailVerification(user: {
   });
 }
 
+function assertAccountActiveForLogin(user: User) {
+  if (user.accountStatus === AccountStatus.SUSPENDED) {
+    throw new AppError(
+      403,
+      "ACCOUNT_SUSPENDED",
+      "Akun Anda sedang ditangguhkan (suspended).",
+      {
+        suspendReason: user.suspendReason,
+        suspendedAt: user.suspendedAt,
+      }
+    );
+  }
+  if (user.accountStatus === AccountStatus.INACTIVE || !user.isActive) {
+    throw new AppError(
+      403,
+      "ACCOUNT_INACTIVE",
+      "Akun Anda tidak aktif. Hubungi administrator program studi."
+    );
+  }
+}
+
+async function authenticateCredentialsAndCreateSession(
+  input: LoginInput,
+  metadata: { ipAddress: string | null; userAgent: string | null },
+  options: { requireAdminRole: boolean }
+) {
+  const identifier = input.identifier.includes("@")
+    ? input.identifier.toLowerCase()
+    : input.identifier;
+
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [{ email: identifier }, { nim: identifier }],
+    },
+  });
+
+  if (!user) {
+    throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
+  }
+
+  assertAccountActiveForLogin(user);
+
+  const now = new Date();
+  if (user.lockedUntil && user.lockedUntil > now) {
+    throw new AppError(
+      423,
+      "ACCOUNT_LOCKED",
+      "Akun terkunci sementara karena terlalu banyak percobaan login gagal.",
+      { lockedUntil: user.lockedUntil }
+    );
+  }
+
+  const isPasswordValid = await bcrypt.compare(input.password, user.passwordHash);
+  if (!isPasswordValid) {
+    const nextAttempts =
+      user.lockedUntil && user.lockedUntil <= now ? 1 : user.failedLoginAttempts + 1;
+    const shouldLock = nextAttempts >= MAX_LOGIN_ATTEMPTS;
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        failedLoginAttempts: nextAttempts,
+        lockedUntil: shouldLock ? new Date(Date.now() + LOGIN_LOCK_DURATION_MS) : null,
+      },
+    });
+
+    throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
+  }
+
+  if (options.requireAdminRole && !isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "ADMIN_LOGIN_DENIED",
+      targetType: "AUTH",
+      targetId: user.id,
+      summary: `Percobaan login admin ditolak untuk akun non-admin (${user.email}).`,
+      ipAddress: metadata.ipAddress,
+    });
+    throw new AppError(
+      403,
+      "ADMIN_REQUIRED",
+      "Akun ini tidak memiliki hak akses administrator."
+    );
+  }
+
+  if (!user.emailVerifiedAt) {
+    throw new AppError(
+      403,
+      "EMAIL_NOT_VERIFIED",
+      "Email belum diverifikasi. Silakan masukkan kode OTP atau cek kotak masuk Anda.",
+      { email: user.email }
+    );
+  }
+
+  const rawSessionToken = generateRandomTokenHex(32);
+  const ttlDays = input.rememberMe ? env.REMEMBER_ME_TTL_DAYS : env.SESSION_TTL_DAYS;
+  const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+
+  const [updatedUser] = await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: now,
+      },
+    }),
+    prisma.session.create({
+      data: {
+        userId: user.id,
+        tokenHash: sha256(rawSessionToken),
+        rememberMe: input.rememberMe,
+        ipAddress: metadata.ipAddress,
+        userAgent: metadata.userAgent,
+        expiresAt,
+      },
+    }),
+  ]);
+
+  if (options.requireAdminRole) {
+    await recordAuditLog({
+      actor: updatedUser,
+      action: "ADMIN_LOGIN",
+      targetType: "AUTH",
+      targetId: updatedUser.id,
+      summary: `Admin ${updatedUser.email} (${updatedUser.role}) masuk ke dashboard admin.`,
+      ipAddress: metadata.ipAddress,
+    });
+  }
+
+  return {
+    user: sanitizeUser(updatedUser),
+    rawSessionToken,
+    expiresAt,
+    ttlMs: ttlDays * 24 * 60 * 60 * 1000,
+  };
+}
+
 export async function registerUser(
   input: RegisterInput,
   verificationDocPath: string | null
@@ -107,23 +253,39 @@ export async function registerUser(
 
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
 
-  const user = await prisma.user.create({
-    data: {
-      nim: input.nim,
-      email: input.email,
-      passwordHash,
-      fullName: input.fullName,
-      cohortYear: input.cohortYear,
-      university: input.university,
-      faculty: input.faculty,
-      studyProgram: input.studyProgram,
-      concentration: input.concentration,
-      academicStatus: input.academicStatus,
-      emailVerifiedAt: null,
-      isVerified: false,
-      verificationStatus: VerificationStatus.UNVERIFIED,
-      verificationDocPath,
-    },
+  const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({
+      data: {
+        nim: input.nim,
+        email: input.email,
+        passwordHash,
+        fullName: input.fullName,
+        cohortYear: input.cohortYear,
+        graduationYear: input.graduationYear ?? null,
+        university: input.university,
+        faculty: input.faculty,
+        studyProgram: input.studyProgram,
+        concentration: input.concentration,
+        academicStatus: input.academicStatus,
+        emailVerifiedAt: null,
+        isVerified: false,
+        verificationStatus: VerificationStatus.PENDING,
+        accountStatus: AccountStatus.ACTIVE,
+        isActive: true,
+        verificationDocPath,
+      },
+    });
+
+    await tx.registrationStatusHistory.create({
+      data: {
+        userId: created.id,
+        fromStatus: null,
+        toStatus: VerificationStatus.PENDING,
+        reason: "Registrasi akun baru diajukan.",
+      },
+    });
+
+    return created;
   });
 
   await createAndSendEmailVerification({
@@ -223,8 +385,8 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
 
   const isRegistryMatched = matchesAcademicRegistry(registry, user);
   const nextStatus = isRegistryMatched
-    ? VerificationStatus.VERIFIED
-    : VerificationStatus.PENDING_REVIEW;
+    ? VerificationStatus.APPROVED
+    : VerificationStatus.PENDING;
 
   const updatedUser = await prisma.$transaction(async (tx) => {
     await tx.verificationToken.updateMany({
@@ -241,7 +403,7 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
       data: { consumedAt: now },
     });
 
-    return tx.user.update({
+    const saved = await tx.user.update({
       where: { id: user.id },
       data: {
         emailVerifiedAt: user.emailVerifiedAt ?? now,
@@ -249,11 +411,46 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
         verificationStatus: nextStatus,
       },
     });
+
+    if (isRegistryMatched) {
+      await tx.registrationStatusHistory.create({
+        data: {
+          userId: user.id,
+          fromStatus: user.verificationStatus,
+          toStatus: VerificationStatus.APPROVED,
+          reason: "Terverifikasi otomatis melalui pencocokan AcademicRegistry.",
+        },
+      });
+    } else if (user.verificationStatus !== VerificationStatus.PENDING) {
+      await tx.registrationStatusHistory.create({
+        data: {
+          userId: user.id,
+          fromStatus: user.verificationStatus,
+          toStatus: VerificationStatus.PENDING,
+          reason: "Email terverifikasi; menunggu peninjauan verifikator.",
+        },
+      });
+    }
+
+    return saved;
   });
+
+  if (isRegistryMatched) {
+    await sendRegistrationApprovedEmail({
+      to: updatedUser.email,
+      fullName: updatedUser.fullName,
+    });
+  } else {
+    await sendRegistrationReceivedEmail({
+      to: updatedUser.email,
+      fullName: updatedUser.fullName,
+    });
+  }
 
   return {
     user: sanitizeUser(updatedUser),
     verificationStatus: updatedUser.verificationStatus,
+    registryMatched: isRegistryMatched,
   };
 }
 
@@ -316,94 +513,18 @@ export async function loginUser(
   input: LoginInput,
   metadata: { ipAddress: string | null; userAgent: string | null }
 ) {
-  const identifier = input.identifier.includes("@")
-    ? input.identifier.toLowerCase()
-    : input.identifier;
-
-  const user = await prisma.user.findFirst({
-    where: {
-      OR: [{ email: identifier }, { nim: identifier }],
-    },
+  return authenticateCredentialsAndCreateSession(input, metadata, {
+    requireAdminRole: false,
   });
+}
 
-  if (!user) {
-    throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
-  }
-
-  if (!user.isActive) {
-    throw new AppError(
-      403,
-      "ACCOUNT_DISABLED",
-      "Akun Anda dinonaktifkan. Hubungi administrator program studi."
-    );
-  }
-
-  const now = new Date();
-  if (user.lockedUntil && user.lockedUntil > now) {
-    throw new AppError(
-      423,
-      "ACCOUNT_LOCKED",
-      "Akun terkunci sementara karena terlalu banyak percobaan login gagal.",
-      { lockedUntil: user.lockedUntil }
-    );
-  }
-
-  const isPasswordValid = await bcrypt.compare(input.password, user.passwordHash);
-  if (!isPasswordValid) {
-    const nextAttempts =
-      user.lockedUntil && user.lockedUntil <= now ? 1 : user.failedLoginAttempts + 1;
-    const shouldLock = nextAttempts >= MAX_LOGIN_ATTEMPTS;
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        failedLoginAttempts: nextAttempts,
-        lockedUntil: shouldLock ? new Date(Date.now() + LOGIN_LOCK_DURATION_MS) : null,
-      },
-    });
-
-    throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
-  }
-
-  if (!user.emailVerifiedAt) {
-    throw new AppError(
-      403,
-      "EMAIL_NOT_VERIFIED",
-      "Email belum diverifikasi. Silakan masukkan kode OTP atau cek kotak masuk Anda.",
-      { email: user.email }
-    );
-  }
-
-  const rawSessionToken = generateRandomTokenHex(32);
-  const ttlDays = input.rememberMe ? env.REMEMBER_ME_TTL_DAYS : env.SESSION_TTL_DAYS;
-  const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
-
-  const [updatedUser] = await prisma.$transaction([
-    prisma.user.update({
-      where: { id: user.id },
-      data: {
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-      },
-    }),
-    prisma.session.create({
-      data: {
-        userId: user.id,
-        tokenHash: sha256(rawSessionToken),
-        rememberMe: input.rememberMe,
-        ipAddress: metadata.ipAddress,
-        userAgent: metadata.userAgent,
-        expiresAt,
-      },
-    }),
-  ]);
-
-  return {
-    user: sanitizeUser(updatedUser),
-    rawSessionToken,
-    expiresAt,
-    ttlMs: ttlDays * 24 * 60 * 60 * 1000,
-  };
+export async function loginAdmin(
+  input: LoginInput,
+  metadata: { ipAddress: string | null; userAgent: string | null }
+) {
+  return authenticateCredentialsAndCreateSession(input, metadata, {
+    requireAdminRole: true,
+  });
 }
 
 export async function logoutSession(rawToken: string | undefined) {
@@ -420,7 +541,7 @@ export async function forgotPassword(input: ForgotPasswordInput) {
     where: { email: input.email },
   });
 
-  if (!user || !user.isActive) {
+  if (!user || user.accountStatus !== AccountStatus.ACTIVE || !user.isActive) {
     return;
   }
 

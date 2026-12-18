@@ -110,12 +110,12 @@ describe("Feature Modules & Admin Integration Tests", () => {
       academicStatus: "STUDENT",
       role: "ALUMNI",
       isVerified: false,
-      verificationStatus: "PENDING_REVIEW",
+      verificationStatus: "PENDING",
     });
     expect(uvRes.status).toBe(201);
     unverifiedUserId = uvRes.body.data.user.id;
 
-    // Set emailVerifiedAt on unverifiedUser so they can log in while verificationStatus remains PENDING_REVIEW
+    // Set emailVerifiedAt on unverifiedUser so they can log in while verificationStatus remains PENDING
     await prisma.user.update({
       where: { id: unverifiedUserId },
       data: { emailVerifiedAt: new Date() },
@@ -451,7 +451,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
       .post(`/api/admin/verifications/${unverifiedUserId}/review`)
       .send({ decision: "APPROVE", note: "Sesuai data." });
     expect(approveRes.status).toBe(200);
-    expect(approveRes.body.data.user.verificationStatus).toBe("VERIFIED");
+    expect(approveRes.body.data.user.verificationStatus).toBe("APPROVED");
     expect(approveRes.body.data.user.isVerified).toBe(true);
 
     const uvNotifs = await unverifiedAgent.get("/api/notifications");

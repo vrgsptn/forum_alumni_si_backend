@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import bcrypt from "bcryptjs";
-import { VerificationStatus, type Prisma, type User } from "@prisma/client";
+import {
+  AccountStatus,
+  VerificationStatus,
+  type Prisma,
+  type User,
+} from "@prisma/client";
 import { prisma } from "../../config/db";
 import { AppError } from "../../utils/response";
 import { sanitizeDirectoryUser, sanitizeUser } from "../../utils/userSerializer";
@@ -67,14 +72,28 @@ export async function uploadVerificationDocument(
   user: User,
   relativeDocPath: string
 ) {
-  const updated = await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      verificationDocPath: relativeDocPath,
-      verificationStatus: VerificationStatus.PENDING_REVIEW,
-      isVerified: false,
-      verificationNote: null,
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.user.update({
+      where: { id: user.id },
+      data: {
+        verificationDocPath: relativeDocPath,
+        verificationStatus: VerificationStatus.PENDING,
+        isVerified: false,
+        verificationNote: null,
+      },
+    });
+
+    await tx.registrationStatusHistory.create({
+      data: {
+        userId: user.id,
+        fromStatus: user.verificationStatus,
+        toStatus: VerificationStatus.PENDING,
+        changedById: user.id,
+        reason: "Dokumen verifikasi baru diunggah oleh pengguna.",
+      },
+    });
+
+    return saved;
   });
 
   if (user.verificationDocPath && user.verificationDocPath !== relativeDocPath) {
@@ -88,6 +107,8 @@ export async function uploadVerificationDocument(
 export async function getUsersDirectory(query: DirectoryQueryInput) {
   const baseWhere: Prisma.UserWhereInput = {
     isActive: true,
+    accountStatus: AccountStatus.ACTIVE,
+    isVisibleInDirectory: true,
     emailVerifiedAt: { not: null },
   };
 

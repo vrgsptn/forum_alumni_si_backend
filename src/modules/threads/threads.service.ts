@@ -1,5 +1,6 @@
-import { Prisma, Role, type User } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { hasPermission } from "../../config/permissions";
 import { AppError } from "../../utils/response";
 import {
   authorSummarySelect,
@@ -180,7 +181,9 @@ export async function updateThread(
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
-  if (existing.authorId !== user.id && user.role !== Role.ADMIN) {
+  const canManageContent = hasPermission(user.role, "content.manage");
+
+  if (existing.authorId !== user.id && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -188,7 +191,7 @@ export async function updateThread(
     );
   }
 
-  if (input.isPinned !== undefined && user.role !== Role.ADMIN) {
+  if (input.isPinned !== undefined && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -211,7 +214,7 @@ export async function updateThread(
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.body !== undefined ? { body: input.body } : {}),
       ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
-      ...(input.isPinned !== undefined && user.role === Role.ADMIN
+      ...(input.isPinned !== undefined && canManageContent
         ? { isPinned: input.isPinned }
         : {}),
     },
@@ -229,7 +232,7 @@ export async function deleteThread(threadId: string, user: User) {
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
-  if (existing.authorId !== user.id && user.role !== Role.ADMIN) {
+  if (existing.authorId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -296,7 +299,7 @@ export async function deleteThreadReply(
     throw new AppError(404, "REPLY_NOT_FOUND", "Balasan diskusi tidak ditemukan.");
   }
 
-  if (reply.authorId !== user.id && user.role !== Role.ADMIN) {
+  if (reply.authorId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",

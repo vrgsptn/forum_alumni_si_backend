@@ -4,13 +4,14 @@ import bcrypt from "bcryptjs";
 import ExcelJS from "exceljs";
 import {
   AcademicStatus,
+  AccountStatus,
   Prisma,
-  Role,
   VerificationStatus,
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
+import { isAdminRole } from "../../config/permissions";
 import { AppError } from "../../utils/response";
 import { sanitizeUser } from "../../utils/userSerializer";
 import type {
@@ -70,10 +71,18 @@ export async function getAdminStats() {
     prisma.user.count(),
     prisma.user.count({ where: { isVerified: true } }),
     prisma.user.count({
-      where: { verificationStatus: VerificationStatus.PENDING_REVIEW },
+      where: {
+        verificationStatus: {
+          in: [
+            VerificationStatus.PENDING,
+            VerificationStatus.UNDER_REVIEW,
+            VerificationStatus.NEEDS_REVISION,
+          ],
+        },
+      },
     }),
     prisma.user.count({
-      where: { verificationStatus: VerificationStatus.UNVERIFIED },
+      where: { verificationStatus: VerificationStatus.PENDING },
     }),
     prisma.user.count({
       where: { verificationStatus: VerificationStatus.REJECTED },
@@ -178,10 +187,10 @@ export async function createAdminUser(input: AdminCreateUserInput) {
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
   const resolvedVerified =
     input.isVerified === true ||
-    input.verificationStatus === VerificationStatus.VERIFIED;
+    input.verificationStatus === VerificationStatus.APPROVED;
   const resolvedStatus = resolvedVerified
-    ? VerificationStatus.VERIFIED
-    : (input.verificationStatus ?? VerificationStatus.UNVERIFIED);
+    ? VerificationStatus.APPROVED
+    : (input.verificationStatus ?? VerificationStatus.PENDING);
 
   const created = await prisma.user.create({
     data: {
@@ -202,6 +211,7 @@ export async function createAdminUser(input: AdminCreateUserInput) {
       phone: input.phone ?? null,
       linkedinUrl: input.linkedinUrl ?? null,
       bio: input.bio ?? null,
+      accountStatus: input.isActive ? AccountStatus.ACTIVE : AccountStatus.INACTIVE,
       isActive: input.isActive,
       isVerified: resolvedVerified,
       verificationStatus: resolvedStatus,
@@ -235,7 +245,12 @@ export async function updateAdminUser(
   if (input.concentration !== undefined) data.concentration = input.concentration;
   if (input.academicStatus !== undefined) data.academicStatus = input.academicStatus;
   if (input.role !== undefined) data.role = input.role;
-  if (input.isActive !== undefined) data.isActive = input.isActive;
+  if (input.isActive !== undefined) {
+    data.isActive = input.isActive;
+    data.accountStatus = input.isActive
+      ? AccountStatus.ACTIVE
+      : AccountStatus.INACTIVE;
+  }
   if (input.verificationNote !== undefined)
     data.verificationNote = input.verificationNote;
   if (input.roleTitle !== undefined) data.roleTitle = input.roleTitle;
@@ -259,13 +274,13 @@ export async function updateAdminUser(
       nextVerified = input.isVerified;
     } else if (input.verificationStatus !== undefined) {
       nextStatus = input.verificationStatus;
-      nextVerified = input.verificationStatus === VerificationStatus.VERIFIED;
+      nextVerified = input.verificationStatus === VerificationStatus.APPROVED;
     } else if (input.isVerified !== undefined) {
       nextVerified = input.isVerified;
       if (input.isVerified) {
-        nextStatus = VerificationStatus.VERIFIED;
-      } else if (existing.verificationStatus === VerificationStatus.VERIFIED) {
-        nextStatus = VerificationStatus.UNVERIFIED;
+        nextStatus = VerificationStatus.APPROVED;
+      } else if (existing.verificationStatus === VerificationStatus.APPROVED) {
+        nextStatus = VerificationStatus.PENDING;
       }
     }
 
@@ -327,7 +342,7 @@ export async function reviewUserVerification(
 
   const isApproved = input.decision === "APPROVE";
   const nextStatus = isApproved
-    ? VerificationStatus.VERIFIED
+    ? VerificationStatus.APPROVED
     : VerificationStatus.REJECTED;
   const nextNote = isApproved
     ? (input.note ?? null)
@@ -367,7 +382,7 @@ export async function reviewUserVerification(
 }
 
 export async function resolveVerificationDocument(userId: string, actor: User) {
-  if (actor.role !== Role.ADMIN && actor.id !== userId) {
+  if (!isAdminRole(actor.role) && actor.id !== userId) {
     throw new AppError(
       403,
       "FORBIDDEN",

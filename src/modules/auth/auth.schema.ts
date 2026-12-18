@@ -22,6 +22,16 @@ export const registerSchema = z
       .int("Tahun angkatan harus berupa bilangan bulat.")
       .min(1990, "Tahun angkatan minimal 1990.")
       .max(2035, "Tahun angkatan tidak valid."),
+    graduationYear: z.preprocess(
+      (val) => (val === "" || val === null || val === undefined ? undefined : val),
+      z.coerce
+        .number()
+        .int("Tahun lulus harus berupa bilangan bulat.")
+        .min(1990, "Tahun lulus minimal 1990.")
+        .max(2040, "Tahun lulus tidak valid.")
+        .optional()
+        .nullable()
+    ),
     university: z
       .string()
       .trim()

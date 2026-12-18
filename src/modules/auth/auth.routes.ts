@@ -3,6 +3,7 @@ import { requireAuth } from "../../middleware/auth";
 import { authRateLimiter, sensitiveAuthRateLimiter } from "../../middleware/rateLimit";
 import { verificationUpload } from "../../middleware/upload";
 import {
+  adminLoginController,
   forgotPasswordController,
   loginController,
   logoutController,
@@ -28,6 +29,7 @@ authRouter.post(
   resendVerificationController
 );
 authRouter.post("/login", authRateLimiter, loginController);
+authRouter.post("/admin-login", authRateLimiter, adminLoginController);
 authRouter.post("/logout", logoutController);
 authRouter.get("/me", requireAuth, meController);
 authRouter.post("/forgot-password", sensitiveAuthRateLimiter, forgotPasswordController);

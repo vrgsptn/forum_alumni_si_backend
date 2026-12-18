@@ -1,5 +1,6 @@
-import { Prisma, Role, type User } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { hasPermission } from "../../config/permissions";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeJobPosting } from "../../utils/serializers";
 import type {
@@ -93,7 +94,7 @@ export async function updateJob(
     throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
   }
 
-  if (existing.referrerId !== user.id && user.role !== Role.ADMIN) {
+  if (existing.referrerId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -130,7 +131,7 @@ export async function deleteJob(jobId: string, user: User) {
     throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
   }
 
-  if (existing.referrerId !== user.id && user.role !== Role.ADMIN) {
+  if (existing.referrerId !== user.id && !hasPermission(user.role, "content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",
