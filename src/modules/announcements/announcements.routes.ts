@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { optionalAuth, requireAdmin, requireAuth } from "../../middleware/auth";
+import { optionalAuth, requireAuth, requirePermission } from "../../middleware/auth";
 import {
   createAnnouncementController,
   deleteAnnouncementController,
@@ -13,18 +13,18 @@ announcementsRouter.get("/", optionalAuth, listAnnouncementsController);
 announcementsRouter.post(
   "/",
   requireAuth,
-  requireAdmin,
+  requirePermission("content.manage"),
   createAnnouncementController
 );
 announcementsRouter.patch(
   "/:id",
   requireAuth,
-  requireAdmin,
+  requirePermission("content.manage"),
   updateAnnouncementController
 );
 announcementsRouter.delete(
   "/:id",
   requireAuth,
-  requireAdmin,
+  requirePermission("content.manage"),
   deleteAnnouncementController
 );

@@ -20,7 +20,7 @@ export async function listEventsController(req: Request, res: Response) {
 
 export async function createEventController(req: Request, res: Response) {
   const parsed = createEventSchema.parse(req.body);
-  const event = await createEvent(req.user!, parsed);
+  const event = await createEvent(req.user!, parsed, req.ip ?? null);
 
   return sendSuccess(res, 201, {
     data: event,
@@ -31,7 +31,7 @@ export async function createEventController(req: Request, res: Response) {
 export async function updateEventController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
   const parsed = updateEventSchema.parse(req.body);
-  const event = await updateEvent(id, req.user!, parsed);
+  const event = await updateEvent(id, req.user!, parsed, req.ip ?? null);
 
   return sendSuccess(res, 200, {
     data: event,
@@ -41,7 +41,7 @@ export async function updateEventController(req: Request, res: Response) {
 
 export async function deleteEventController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
-  await deleteEvent(id, req.user!);
+  await deleteEvent(id, req.user!, req.ip ?? null);
 
   return sendSuccess(res, 200, {
     data: null,

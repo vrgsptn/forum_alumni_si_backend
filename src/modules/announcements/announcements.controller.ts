@@ -28,7 +28,11 @@ export async function listAnnouncementsController(req: Request, res: Response) {
 
 export async function createAnnouncementController(req: Request, res: Response) {
   const parsed = createAnnouncementSchema.parse(req.body);
-  const announcement = await createAnnouncement(req.user!.id, parsed);
+  const announcement = await createAnnouncement(
+    req.user!,
+    parsed,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 201, {
     data: announcement,
@@ -39,7 +43,12 @@ export async function createAnnouncementController(req: Request, res: Response) 
 export async function updateAnnouncementController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
   const parsed = updateAnnouncementSchema.parse(req.body);
-  const announcement = await updateAnnouncement(id, parsed);
+  const announcement = await updateAnnouncement(
+    id,
+    req.user!,
+    parsed,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 200, {
     data: announcement,
@@ -49,7 +58,7 @@ export async function updateAnnouncementController(req: Request, res: Response) 
 
 export async function deleteAnnouncementController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
-  await deleteAnnouncement(id);
+  await deleteAnnouncement(id, req.user!, req.ip ?? null);
 
   return sendSuccess(res, 200, {
     data: null,

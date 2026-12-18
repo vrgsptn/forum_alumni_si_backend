@@ -1,6 +1,7 @@
-import { Prisma, type User } from "@prisma/client";
+import { ModerationStatus, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
-import { hasPermission } from "../../config/permissions";
+import { hasPermission, isAdminRole } from "../../config/permissions";
+import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeJobPosting } from "../../utils/serializers";
 import type {
@@ -9,8 +10,26 @@ import type {
   UpdateJobInput,
 } from "./jobs.schema";
 
-export async function listJobs(query: ListJobsQueryInput) {
-  const andFilters: Prisma.JobPostingWhereInput[] = [{ isActive: true }];
+export async function listJobs(
+  query: ListJobsQueryInput,
+  currentUserId?: string
+) {
+  if (query.mine && !currentUserId) {
+    return {
+      items: [],
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total: 0,
+        totalPages: 1,
+      },
+    };
+  }
+
+  const andFilters: Prisma.JobPostingWhereInput[] =
+    query.mine && currentUserId
+      ? [{ referrerId: currentUserId }]
+      : [{ isActive: true, moderationStatus: ModerationStatus.APPROVED }];
 
   if (query.workMode) {
     const mode = query.workMode.trim();
@@ -63,21 +82,38 @@ export async function listJobs(query: ListJobsQueryInput) {
   };
 }
 
-export async function createJob(userId: string, input: CreateJobInput) {
+export async function createJob(user: User, input: CreateJobInput) {
+  const autoApproved = isAdminRole(user.role) || user.isVerified;
+  const moderationStatus = autoApproved
+    ? ModerationStatus.APPROVED
+    : ModerationStatus.PENDING;
+
   const created = await prisma.jobPosting.create({
     data: {
-      referrerId: userId,
+      referrerId: user.id,
       roleTitle: input.roleTitle,
       company: input.company,
       workMode: input.workMode,
       location: input.location,
       description: input.description,
       applicationUrl: input.applicationUrl ?? null,
+      moderationStatus,
+      isActive: true,
     },
     include: {
       referrer: { select: authorSummarySelect },
     },
   });
+
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "JOB_CREATED",
+      targetType: "JOB",
+      targetId: created.id,
+      summary: `Admin membuat lowongan '${created.roleTitle}' di ${created.company}.`,
+    });
+  }
 
   return serializeJobPosting(created);
 }
@@ -85,7 +121,8 @@ export async function createJob(userId: string, input: CreateJobInput) {
 export async function updateJob(
   jobId: string,
   user: User,
-  input: UpdateJobInput
+  input: UpdateJobInput,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.jobPosting.findUnique({
     where: { id: jobId },
@@ -120,10 +157,25 @@ export async function updateJob(
     },
   });
 
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "JOB_UPDATED",
+      targetType: "JOB",
+      targetId: updated.id,
+      summary: `Admin memperbarui lowongan '${updated.roleTitle}' (${updated.company}).`,
+      ipAddress,
+    });
+  }
+
   return serializeJobPosting(updated);
 }
 
-export async function deleteJob(jobId: string, user: User) {
+export async function deleteJob(
+  jobId: string,
+  user: User,
+  ipAddress: string | null = null
+) {
   const existing = await prisma.jobPosting.findUnique({
     where: { id: jobId },
   });
@@ -142,4 +194,15 @@ export async function deleteJob(jobId: string, user: User) {
   await prisma.jobPosting.delete({
     where: { id: jobId },
   });
+
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "JOB_DELETED",
+      targetType: "JOB",
+      targetId: jobId,
+      summary: `Admin menghapus lowongan '${existing.roleTitle}' (${existing.company}).`,
+      ipAddress,
+    });
+  }
 }

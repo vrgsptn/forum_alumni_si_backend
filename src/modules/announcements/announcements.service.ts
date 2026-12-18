@@ -1,5 +1,6 @@
-import { AnnouncementCategory, Prisma } from "@prisma/client";
+import { AnnouncementCategory, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import {
   authorSummarySelect,
@@ -87,12 +88,13 @@ export async function listAnnouncements(query: ListAnnouncementsQueryInput) {
 }
 
 export async function createAnnouncement(
-  authorId: string,
-  input: CreateAnnouncementInput
+  actor: User,
+  input: CreateAnnouncementInput,
+  ipAddress: string | null = null
 ) {
   const created = await prisma.announcement.create({
     data: {
-      authorId,
+      authorId: actor.id,
       title: input.title,
       category: input.category,
       body: input.body,
@@ -104,12 +106,23 @@ export async function createAnnouncement(
     },
   });
 
+  await recordAuditLog({
+    actor,
+    action: "ANNOUNCEMENT_CREATED",
+    targetType: "ANNOUNCEMENT",
+    targetId: created.id,
+    summary: `Admin menerbitkan pengumuman '${created.title}' (${created.category}).`,
+    ipAddress,
+  });
+
   return serializeAnnouncement(created);
 }
 
 export async function updateAnnouncement(
   announcementId: string,
-  input: UpdateAnnouncementInput
+  actor: User,
+  input: UpdateAnnouncementInput,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.announcement.findUnique({
     where: { id: announcementId },
@@ -138,10 +151,23 @@ export async function updateAnnouncement(
     },
   });
 
+  await recordAuditLog({
+    actor,
+    action: "ANNOUNCEMENT_UPDATED",
+    targetType: "ANNOUNCEMENT",
+    targetId: updated.id,
+    summary: `Admin memperbarui pengumuman '${updated.title}'.`,
+    ipAddress,
+  });
+
   return serializeAnnouncement(updated);
 }
 
-export async function deleteAnnouncement(announcementId: string) {
+export async function deleteAnnouncement(
+  announcementId: string,
+  actor: User,
+  ipAddress: string | null = null
+) {
   const existing = await prisma.announcement.findUnique({
     where: { id: announcementId },
   });
@@ -155,5 +181,14 @@ export async function deleteAnnouncement(announcementId: string) {
 
   await prisma.announcement.delete({
     where: { id: announcementId },
+  });
+
+  await recordAuditLog({
+    actor,
+    action: "ANNOUNCEMENT_DELETED",
+    targetType: "ANNOUNCEMENT",
+    targetId: announcementId,
+    summary: `Admin menghapus pengumuman '${existing.title}'.`,
+    ipAddress,
   });
 }

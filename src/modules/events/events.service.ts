@@ -1,6 +1,7 @@
 import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { hasPermission, isAdminRole } from "../../config/permissions";
+import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeEvent } from "../../utils/serializers";
 import type { CreateEventInput, UpdateEventInput } from "./events.schema";
@@ -33,7 +34,11 @@ export async function listEvents(currentUserId?: string) {
   return events.map((ev) => serializeEvent(ev, currentUserId));
 }
 
-export async function createEvent(user: User, input: CreateEventInput) {
+export async function createEvent(
+  user: User,
+  input: CreateEventInput,
+  ipAddress: string | null = null
+) {
   if (!isAdminRole(user.role) && !user.isVerified) {
     throw new AppError(
       403,
@@ -54,13 +59,25 @@ export async function createEvent(user: User, input: CreateEventInput) {
     include: buildEventInclude(user.id),
   });
 
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "EVENT_CREATED",
+      targetType: "EVENT",
+      targetId: created.id,
+      summary: `Admin membuat acara '${created.title}'.`,
+      ipAddress,
+    });
+  }
+
   return serializeEvent(created, user.id);
 }
 
 export async function updateEvent(
   eventId: string,
   user: User,
-  input: UpdateEventInput
+  input: UpdateEventInput,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.event.findUnique({
     where: { id: eventId },
@@ -89,10 +106,25 @@ export async function updateEvent(
     include: buildEventInclude(user.id),
   });
 
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "EVENT_UPDATED",
+      targetType: "EVENT",
+      targetId: updated.id,
+      summary: `Admin memperbarui acara '${updated.title}'.`,
+      ipAddress,
+    });
+  }
+
   return serializeEvent(updated, user.id);
 }
 
-export async function deleteEvent(eventId: string, user: User) {
+export async function deleteEvent(
+  eventId: string,
+  user: User,
+  ipAddress: string | null = null
+) {
   const existing = await prisma.event.findUnique({
     where: { id: eventId },
   });
@@ -111,6 +143,17 @@ export async function deleteEvent(eventId: string, user: User) {
   await prisma.event.delete({
     where: { id: eventId },
   });
+
+  if (isAdminRole(user.role)) {
+    await recordAuditLog({
+      actor: user,
+      action: "EVENT_DELETED",
+      targetType: "EVENT",
+      targetId: eventId,
+      summary: `Admin menghapus acara '${existing.title}'.`,
+      ipAddress,
+    });
+  }
 }
 
 export async function toggleEventRsvp(eventId: string, userId: string) {

@@ -23,6 +23,15 @@ const optionalUrl = z
 export const listJobsQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
   workMode: z.string().trim().max(60).optional(),
+  mine: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((val) => {
+      if (typeof val === "boolean") return val;
+      if (!val) return false;
+      const lower = val.trim().toLowerCase();
+      return lower === "true" || lower === "1";
+    }),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
