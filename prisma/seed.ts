@@ -3,9 +3,14 @@ import bcrypt from "bcryptjs";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
   AcademicStatus,
+  AccountStatus,
   AnnouncementCategory,
+  ChangeRequestStatus,
+  ChangeRequestType,
   EventFormat,
   PrismaClient,
+  ReportStatus,
+  ReportTargetType,
   Role,
   VerificationStatus,
 } from "@prisma/client";
@@ -84,6 +89,7 @@ async function main() {
       university: "Universitas Widyatama",
       studyProgram: "Sistem Informasi",
       cohortYear: 2019,
+      graduationYear: 2023,
       academicStatus: AcademicStatus.ALUMNI,
     },
     {
@@ -92,6 +98,7 @@ async function main() {
       university: "Universitas Widyatama",
       studyProgram: "Sistem Informasi",
       cohortYear: 2016,
+      graduationYear: 2020,
       academicStatus: AcademicStatus.ALUMNI,
     },
     {
@@ -168,13 +175,14 @@ async function main() {
         university: row.university,
         studyProgram: row.studyProgram,
         cohortYear: row.cohortYear,
+        graduationYear: "graduationYear" in row ? row.graduationYear : null,
         academicStatus: row.academicStatus,
       },
       create: row,
     });
   }
 
-  // 3. Seed 5 Accounts
+  // 3. Seed RBAC Admins + Alumni/Students across all 5 VerificationStatuses + Suspended sample
   const now = new Date();
   const adminPasswordHash = await bcrypt.hash("AdminWidyatama#2026", 12);
   const defaultPasswordHash = await bcrypt.hash("Widyatama#2026", 12);
@@ -186,19 +194,91 @@ async function main() {
       passwordHash: adminPasswordHash,
       fullName: "Admin Prodi SI Widyatama",
       cohortYear: 2010,
+      graduationYear: 2014,
       university: "Universitas Widyatama",
       faculty: "Fakultas Teknik",
       studyProgram: "Sistem Informasi",
       concentration: "Enterprise Information Systems",
       academicStatus: AcademicStatus.ALUMNI,
-      role: Role.ADMIN,
+      role: Role.SUPER_ADMIN,
       roleTitle: "Koordinator Alumni & Kemahasiswaan SI",
       company: "Universitas Widyatama",
-      bio: "Akun resmi administrator Program Studi Sistem Informasi Universitas Widyatama untuk verifikasi anggota, pengumuman resmi, dan moderasi forum.",
+      bio: "Akun Super Admin resmi Program Studi Sistem Informasi Universitas Widyatama.",
       city: "Bandung",
       emailVerifiedAt: now,
       isVerified: true,
-      verificationStatus: VerificationStatus.VERIFIED,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1006000002",
+      email: "verifikator.si@widyatama.ac.id",
+      passwordHash: adminPasswordHash,
+      fullName: "Verifikator Keanggotaan SI",
+      cohortYear: 2012,
+      graduationYear: 2016,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Information Systems Governance",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ADMIN_VERIFIKATOR,
+      roleTitle: "Verifikator Akademik & Alumni SI",
+      company: "Universitas Widyatama",
+      bio: "Tim verifikator pendaftaran, pencocokan NIM, dan dokumen KTM/Ijazah.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: true,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1006000003",
+      email: "operator.si@widyatama.ac.id",
+      passwordHash: adminPasswordHash,
+      fullName: "Operator Komunitas SI",
+      cohortYear: 2014,
+      graduationYear: 2018,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Digital Business & Analytics",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ADMIN_OPERATOR,
+      roleTitle: "Operator Operasional & Moderasi Konten",
+      company: "Universitas Widyatama",
+      bio: "Mengelola pengumuman, agenda alumni, moderasi lowongan, dan laporan komunitas.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: true,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1006000004",
+      email: "viewer.si@widyatama.ac.id",
+      passwordHash: adminPasswordHash,
+      fullName: "Auditor & Viewer Prodi SI",
+      cohortYear: 2011,
+      graduationYear: 2015,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Enterprise Information Systems",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ADMIN_VIEWER,
+      roleTitle: "Ketua Program Studi / Auditor SI",
+      company: "Universitas Widyatama",
+      bio: "Akses baca analitik, statistik alumni, ekspor laporan, dan audit log.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: true,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
     },
     {
       nim: "1906341820",
@@ -206,6 +286,7 @@ async function main() {
       passwordHash: defaultPasswordHash,
       fullName: "Raka Pradipta",
       cohortYear: 2019,
+      graduationYear: 2023,
       university: "Universitas Widyatama",
       faculty: "Fakultas Teknik",
       studyProgram: "Sistem Informasi",
@@ -219,7 +300,9 @@ async function main() {
       city: "Jakarta Selatan",
       emailVerifiedAt: now,
       isVerified: true,
-      verificationStatus: VerificationStatus.VERIFIED,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
     },
     {
       nim: "1606892140",
@@ -227,6 +310,7 @@ async function main() {
       passwordHash: defaultPasswordHash,
       fullName: "Nadira Kusuma",
       cohortYear: 2016,
+      graduationYear: 2020,
       university: "Universitas Widyatama",
       faculty: "Fakultas Teknik",
       studyProgram: "Sistem Informasi",
@@ -240,7 +324,9 @@ async function main() {
       city: "Jakarta Pusat",
       emailVerifiedAt: now,
       isVerified: true,
-      verificationStatus: VerificationStatus.VERIFIED,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
     },
     {
       nim: "2206412098",
@@ -260,7 +346,9 @@ async function main() {
       city: "Bandung",
       emailVerifiedAt: now,
       isVerified: true,
-      verificationStatus: VerificationStatus.VERIFIED,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
     },
     {
       nim: "2306512044",
@@ -280,8 +368,110 @@ async function main() {
       city: "Bandung",
       emailVerifiedAt: now,
       isVerified: false,
-      verificationStatus: VerificationStatus.PENDING_REVIEW,
+      verificationStatus: VerificationStatus.PENDING,
       verificationNote: "Menunggu verifikasi manual berkas KTM oleh admin.",
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1706210045",
+      email: "bagas.prakoso@widyatama.ac.id",
+      passwordHash: defaultPasswordHash,
+      fullName: "Bagas Prakoso",
+      cohortYear: 2017,
+      graduationYear: 2021,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Enterprise Resource Planning",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ALUMNI,
+      roleTitle: "ERP Implementation Specialist",
+      company: "PT Mitra Solusi Integrasi",
+      bio: "Alumni SI Angkatan 2017.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: false,
+      verificationStatus: VerificationStatus.UNDER_REVIEW,
+      verificationNote: "Sedang diverifikasi oleh tim verifikator akademik.",
+      internalAdminNote: "Cek kesesuaian transkrip ijazah 2021.",
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1806310088",
+      email: "tiara.permatasari@widyatama.ac.id",
+      passwordHash: defaultPasswordHash,
+      fullName: "Tiara Permatasari",
+      cohortYear: 2018,
+      graduationYear: 2022,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Digital Business & Analytics",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ALUMNI,
+      roleTitle: "Business Analyst",
+      company: "Evermos",
+      bio: "Alumni SI Angkatan 2018.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: false,
+      verificationStatus: VerificationStatus.NEEDS_REVISION,
+      verificationNote:
+        "Foto ijazah/KTM kurang terbaca, mohon unggah ulang dokumen yang lebih jelas.",
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "2006410012",
+      email: "fajar.ramadhan@widyatama.ac.id",
+      passwordHash: defaultPasswordHash,
+      fullName: "Fajar Ramadhan",
+      cohortYear: 2020,
+      graduationYear: 2024,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Information Systems Architecture",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ALUMNI,
+      roleTitle: "Backend Developer",
+      company: "Startup Bandung",
+      bio: "Alumni SI Angkatan 2020.",
+      city: "Bandung",
+      emailVerifiedAt: now,
+      isVerified: false,
+      verificationStatus: VerificationStatus.REJECTED,
+      verificationNote:
+        "Data NIM dan nama pada dokumen tidak cocok dengan catatan akademik.",
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+    {
+      nim: "1506110019",
+      email: "citra.lestari@widyatama.ac.id",
+      passwordHash: defaultPasswordHash,
+      fullName: "Citra Lestari",
+      cohortYear: 2015,
+      graduationYear: 2019,
+      university: "Universitas Widyatama",
+      faculty: "Fakultas Teknik",
+      studyProgram: "Sistem Informasi",
+      concentration: "Business Intelligence",
+      academicStatus: AcademicStatus.ALUMNI,
+      role: Role.ALUMNI,
+      roleTitle: "Data Governance Specialist",
+      company: "PT Nusantara Digital",
+      bio: "Alumni SI Angkatan 2015.",
+      city: "Jakarta",
+      emailVerifiedAt: now,
+      isVerified: true,
+      verificationStatus: VerificationStatus.APPROVED,
+      accountStatus: AccountStatus.SUSPENDED,
+      suspendReason: "Pelanggaran pedoman komunitas (promosi berulang).",
+      suspendedAt: now,
+      isActive: false,
     },
   ];
 
@@ -293,18 +483,24 @@ async function main() {
         nim: u.nim,
         fullName: u.fullName,
         cohortYear: u.cohortYear,
+        graduationYear: "graduationYear" in u ? u.graduationYear : null,
         academicStatus: u.academicStatus,
         role: u.role,
         roleTitle: u.roleTitle,
         company: u.company,
         concentration: u.concentration,
         bio: u.bio,
-        linkedinUrl: u.linkedinUrl,
+        linkedinUrl: "linkedinUrl" in u ? u.linkedinUrl : null,
         city: u.city,
         emailVerifiedAt: u.emailVerifiedAt,
         isVerified: u.isVerified,
         verificationStatus: u.verificationStatus,
-        verificationNote: u.verificationNote,
+        verificationNote: "verificationNote" in u ? u.verificationNote : null,
+        internalAdminNote: "internalAdminNote" in u ? u.internalAdminNote : null,
+        accountStatus: u.accountStatus,
+        suspendReason: "suspendReason" in u ? u.suspendReason : null,
+        suspendedAt: "suspendedAt" in u ? u.suspendedAt : null,
+        isActive: u.isActive,
       },
       create: u,
     });
@@ -312,9 +508,16 @@ async function main() {
   }
 
   const admin = usersByEmail["admin.si@widyatama.ac.id"];
+  const verifikator = usersByEmail["verifikator.si@widyatama.ac.id"];
+  const operator = usersByEmail["operator.si@widyatama.ac.id"];
   const raka = usersByEmail["raka.pradipta@widyatama.ac.id"];
   const nadira = usersByEmail["nadira.kusuma@widyatama.ac.id"];
   const dhamdani = usersByEmail["dhamdani.putra@widyatama.ac.id"];
+  const salsa = usersByEmail["salsa.amalia@widyatama.ac.id"];
+  const bagas = usersByEmail["bagas.prakoso@widyatama.ac.id"];
+  const tiara = usersByEmail["tiara.permatasari@widyatama.ac.id"];
+  const fajar = usersByEmail["fajar.ramadhan@widyatama.ac.id"];
+  const citra = usersByEmail["citra.lestari@widyatama.ac.id"];
 
   // 4. Seed 6 Initial Threads + Replies (idempotent check by count)
   const existingThreadsCount = await prisma.thread.count();
@@ -583,6 +786,138 @@ async function main() {
             "Status keanggotaan Anda telah terverifikasi sebagai Alumni Sistem Informasi Universitas Widyatama.",
           linkUrl: "/profile",
           isRead: true,
+        },
+      ],
+    });
+  }
+
+  // 9. Seed RegistrationStatusHistory, ProfileChangeRequest, UserReport, AuditLog
+  const historyCount = await prisma.registrationStatusHistory.count();
+  if (historyCount === 0) {
+    await prisma.registrationStatusHistory.createMany({
+      data: [
+        {
+          userId: raka.id,
+          fromStatus: VerificationStatus.PENDING,
+          toStatus: VerificationStatus.APPROVED,
+          changedById: admin.id,
+          reason: "Cocok otomatis dengan AcademicRegistry.",
+        },
+        {
+          userId: salsa.id,
+          fromStatus: null,
+          toStatus: VerificationStatus.PENDING,
+          reason: "Menunggu peninjauan dokumen KTM oleh verifikator.",
+        },
+        {
+          userId: bagas.id,
+          fromStatus: VerificationStatus.PENDING,
+          toStatus: VerificationStatus.UNDER_REVIEW,
+          changedById: verifikator.id,
+          reason: "Berkas sedang diperiksa silang dengan arsip prodi.",
+          internalNote: "Cek kesesuaian transkrip ijazah 2021.",
+        },
+        {
+          userId: tiara.id,
+          fromStatus: VerificationStatus.UNDER_REVIEW,
+          toStatus: VerificationStatus.NEEDS_REVISION,
+          changedById: verifikator.id,
+          reason:
+            "Foto ijazah/KTM kurang terbaca, mohon unggah ulang dokumen yang lebih jelas.",
+        },
+        {
+          userId: fajar.id,
+          fromStatus: VerificationStatus.UNDER_REVIEW,
+          toStatus: VerificationStatus.REJECTED,
+          changedById: verifikator.id,
+          reason: "Data NIM dan nama pada dokumen tidak cocok dengan catatan akademik.",
+        },
+      ],
+    });
+  }
+
+  const changeReqCount = await prisma.profileChangeRequest.count();
+  if (changeReqCount === 0) {
+    await prisma.profileChangeRequest.createMany({
+      data: [
+        {
+          userId: raka.id,
+          type: ChangeRequestType.ACADEMIC_CORRECTION,
+          payload: { graduationYear: 2023, concentration: "Enterprise Resource Planning" },
+          reason: "Penyesuaian tahun kelulusan resmi sesuai SK Yudisium.",
+          status: ChangeRequestStatus.PENDING,
+        },
+        {
+          userId: nadira.id,
+          type: ChangeRequestType.PROFILE_UPDATE,
+          payload: { roleTitle: "VP of Product", company: "Bank Jago" },
+          reason: "Pembaruan jabatan terbaru untuk direktori alumni.",
+          status: ChangeRequestStatus.APPROVED,
+          reviewedById: operator.id,
+          reviewNote: "Disetujui sesuai data LinkedIn terverifikasi.",
+          reviewedAt: now,
+        },
+      ],
+    });
+  }
+
+  const reportCount = await prisma.userReport.count();
+  if (reportCount === 0) {
+    await prisma.userReport.createMany({
+      data: [
+        {
+          reporterId: dhamdani.id,
+          targetType: ReportTargetType.GENERAL_FEEDBACK,
+          subject: "Usulan Kategori Diskusi Sertifikasi Cloud & ERP",
+          description:
+            "Mohon ditambahkan subtopik atau panduan khusus mengenai sertifikasi AWS/SAP untuk mahasiswa tingkat akhir.",
+          status: ReportStatus.OPEN,
+        },
+        {
+          reporterId: raka.id,
+          targetType: ReportTargetType.USER,
+          targetId: citra.id,
+          subject: "Dugaan promosi berulang di komentar diskusi",
+          description:
+            "Akun memposting tautan promosi komersial berulang yang tidak relevan dengan topik diskusi.",
+          status: ReportStatus.RESOLVED,
+          assignedToId: operator.id,
+          resolutionNote: "Akun telah ditinjau dan ditangguhkan oleh operator.",
+          resolvedAt: now,
+        },
+      ],
+    });
+  }
+
+  const auditCount = await prisma.auditLog.count();
+  if (auditCount === 0) {
+    await prisma.auditLog.createMany({
+      data: [
+        {
+          actorId: admin.id,
+          actorEmail: "admin.si@widyatama.ac.id",
+          actorRole: Role.SUPER_ADMIN,
+          action: "SEED_RBAC_INIT",
+          targetType: "SYSTEM",
+          summary: "Inisialisasi struktur 4-role RBAC dan data tata kelola alumni.",
+        },
+        {
+          actorId: verifikator.id,
+          actorEmail: "verifikator.si@widyatama.ac.id",
+          actorRole: Role.ADMIN_VERIFIKATOR,
+          action: "REGISTRATION_STATUS_UPDATED",
+          targetType: "USER",
+          targetId: tiara.id,
+          summary: "Mengubah status verifikasi Tiara Permatasari menjadi NEEDS_REVISION.",
+        },
+        {
+          actorId: operator.id,
+          actorEmail: "operator.si@widyatama.ac.id",
+          actorRole: Role.ADMIN_OPERATOR,
+          action: "USER_SUSPENDED",
+          targetType: "USER",
+          targetId: citra.id,
+          summary: "Menangguhkan akun Citra Lestari karena pelanggaran pedoman komunitas.",
         },
       ],
     });

@@ -9,6 +9,10 @@ datasource db {
 enum Role {
   ALUMNI
   ADMIN
+  SUPER_ADMIN
+  ADMIN_VERIFIKATOR
+  ADMIN_OPERATOR
+  ADMIN_VIEWER
 }
 
 enum AcademicStatus {
@@ -17,10 +21,52 @@ enum AcademicStatus {
 }
 
 enum VerificationStatus {
-  UNVERIFIED
-  PENDING_REVIEW
-  VERIFIED
+  PENDING
+  UNDER_REVIEW
+  NEEDS_REVISION
+  APPROVED
   REJECTED
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum ChangeRequestType {
+  PROFILE_UPDATE
+  ACADEMIC_CORRECTION
+  ACCOUNT_DELETION
+}
+
+enum ChangeRequestStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum ReportTargetType {
+  THREAD
+  REPLY
+  JOB
+  USER
+  GENERAL_FEEDBACK
+}
+
+enum ReportStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
 }
 
 enum VerificationTokenType {
@@ -43,50 +89,70 @@ enum AnnouncementCategory {
 }
 
 model User {
-  id                  String             @id @default(uuid())
-  nim                 String             @unique
-  email               String             @unique
-  passwordHash        String
-  fullName            String
-  cohortYear          Int
-  university          String             @default("Universitas Widyatama")
-  faculty             String             @default("Fakultas Teknik")
-  studyProgram        String             @default("Sistem Informasi")
-  concentration       String?
-  academicStatus      AcademicStatus     @default(ALUMNI)
-  role                Role               @default(ALUMNI)
-  roleTitle           String?
-  company             String?
-  bio                 String?
-  phone               String?
-  linkedinUrl         String?
-  city                String?
-  emailVerifiedAt     DateTime?
-  isVerified          Boolean            @default(false)
-  verificationStatus  VerificationStatus @default(UNVERIFIED)
-  verificationDocPath String?
-  verificationNote    String?
-  isActive            Boolean            @default(true)
-  failedLoginAttempts Int                @default(0)
-  lockedUntil         DateTime?
-  createdAt           DateTime           @default(now())
-  updatedAt           DateTime           @updatedAt
+  id                   String             @id @default(uuid())
+  nim                  String             @unique
+  email                String             @unique
+  passwordHash         String
+  fullName             String
+  cohortYear           Int
+  graduationYear       Int?
+  university           String             @default("Universitas Widyatama")
+  faculty              String             @default("Fakultas Teknik")
+  studyProgram         String             @default("Sistem Informasi")
+  concentration        String?
+  academicStatus       AcademicStatus     @default(ALUMNI)
+  role                 Role               @default(ALUMNI)
+  roleTitle            String?
+  company              String?
+  bio                  String?
+  phone                String?
+  linkedinUrl          String?
+  city                 String?
+  emailVerifiedAt      DateTime?
+  isVerified           Boolean            @default(false)
+  verificationStatus   VerificationStatus @default(PENDING)
+  verificationDocPath  String?
+  verificationNote     String?
+  accountStatus        AccountStatus      @default(ACTIVE)
+  suspendReason        String?
+  suspendedAt          DateTime?
+  isActive             Boolean            @default(true)
+  internalAdminNote    String?
+  isVisibleInDirectory Boolean            @default(true)
+  showEmailInDirectory Boolean            @default(false)
+  showPhoneInDirectory Boolean            @default(false)
+  lastLoginAt          DateTime?
+  failedLoginAttempts  Int                @default(0)
+  lockedUntil          DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
-  sessions           Session[]
-  verificationTokens VerificationToken[]
-  threads            Thread[]
-  threadReplies      ThreadReply[]
-  threadSupports     ThreadSupport[]
-  threadBookmarks    ThreadBookmark[]
-  events             Event[]
-  eventRsvps         EventRsvp[]
-  jobPostings        JobPosting[]
-  announcements      Announcement[]
-  notifications      Notification[]
+  sessions               Session[]
+  verificationTokens     VerificationToken[]
+  threads                Thread[]
+  threadReplies          ThreadReply[]
+  threadSupports         ThreadSupport[]
+  threadBookmarks        ThreadBookmark[]
+  events                 Event[]
+  eventRsvps             EventRsvp[]
+  jobPostings            JobPosting[]
+  moderatedJobs          JobPosting[]                @relation("JobModerator")
+  announcements          Announcement[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]                  @relation("AuditActor")
+  statusHistories        RegistrationStatusHistory[] @relation("StatusHistoryUser")
+  statusChangesMade      RegistrationStatusHistory[] @relation("StatusHistoryActor")
+  changeRequests         ProfileChangeRequest[]      @relation("ChangeRequestUser")
+  changeRequestsReviewed ProfileChangeRequest[]      @relation("ChangeRequestReviewer")
+  reportsSubmitted       UserReport[]                @relation("ReportReporter")
+  reportsAssigned        UserReport[]                @relation("ReportAssignee")
 
   @@index([cohortYear])
   @@index([academicStatus])
   @@index([verificationStatus])
+  @@index([accountStatus])
+  @@index([studyProgram])
+  @@index([graduationYear])
   @@map("users")
 }
 
@@ -133,6 +199,7 @@ model AcademicRegistry {
   university     String         @default("Universitas Widyatama")
   studyProgram   String         @default("Sistem Informasi")
   cohortYear     Int
+  graduationYear Int?
   academicStatus AcademicStatus
   createdAt      DateTime       @default(now())
 
@@ -248,21 +315,27 @@ model EventRsvp {
 }
 
 model JobPosting {
-  id             String   @id @default(uuid())
-  referrerId     String
-  roleTitle      String
-  company        String
-  workMode       String
-  location       String
-  description    String
-  applicationUrl String?
-  isActive       Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id               String           @id @default(uuid())
+  referrerId       String
+  roleTitle        String
+  company          String
+  workMode         String
+  location         String
+  description      String
+  applicationUrl   String?
+  isActive         Boolean          @default(true)
+  moderationStatus ModerationStatus @default(APPROVED)
+  moderationNote   String?
+  moderatedById    String?
+  moderatedAt      DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
-  referrer User @relation(fields: [referrerId], references: [id], onDelete: Cascade)
+  referrer    User  @relation(fields: [referrerId], references: [id], onDelete: Cascade)
+  moderatedBy User? @relation("JobModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
 
   @@index([isActive])
+  @@index([moderationStatus])
   @@map("job_postings")
 }
 
@@ -296,4 +369,85 @@ model Notification {
 
   @@index([userId, isRead])
   @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorEmail String?
+  actorRole  String?
+  action     String
+  targetType String
+  targetId   String?
+  summary    String
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId])
+  @@index([targetType])
+  @@map("audit_logs")
+}
+
+model RegistrationStatusHistory {
+  id           String              @id @default(uuid())
+  userId       String
+  fromStatus   VerificationStatus?
+  toStatus     VerificationStatus
+  changedById  String?
+  reason       String?
+  internalNote String?
+  createdAt    DateTime            @default(now())
+
+  user      User  @relation("StatusHistoryUser", fields: [userId], references: [id], onDelete: Cascade)
+  changedBy User? @relation("StatusHistoryActor", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("registration_status_histories")
+}
+
+model ProfileChangeRequest {
+  id           String              @id @default(uuid())
+  userId       String
+  type         ChangeRequestType
+  payload      Json
+  reason       String
+  status       ChangeRequestStatus @default(PENDING)
+  reviewedById String?
+  reviewNote   String?
+  reviewedAt   DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  user       User  @relation("ChangeRequestUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("ChangeRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@map("profile_change_requests")
+}
+
+model UserReport {
+  id             String           @id @default(uuid())
+  reporterId     String
+  targetType     ReportTargetType
+  targetId       String?
+  subject        String
+  description    String
+  status         ReportStatus     @default(OPEN)
+  assignedToId   String?
+  resolutionNote String?
+  resolvedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  reporter   User  @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  assignedTo User? @relation("ReportAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reporterId])
+  @@map("user_reports")
 }
