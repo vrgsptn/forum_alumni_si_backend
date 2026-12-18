@@ -534,7 +534,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(csvRes.headers["content-disposition"]).toContain("data-alumni-si.csv");
     expect(csvRes.text.startsWith("\uFEFF")).toBe(true);
     expect(csvRes.text).toContain(
-      "NIM,Nama Lengkap,Email,Status Akademik,Angkatan,Universitas,Fakultas,Program Studi,Konsentrasi,Peran,Status Verifikasi,Email Terverifikasi,Status Akun,Jabatan,Perusahaan,Kota"
+      "NIM,Nama Lengkap,Email,Status Akademik,Angkatan,Tahun Lulus,Universitas,Fakultas,Program Studi,Konsentrasi,Peran,Status Verifikasi,Email Terverifikasi,Status Akun,Jabatan,Perusahaan,Kota"
     );
     expect(csvRes.text).toContain("Raka Pradipta");
 
