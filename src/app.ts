@@ -4,6 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import { checkDatabaseHealth } from "./config/db";
 import { env } from "./config/env";
+import { csrfProtection } from "./middleware/csrf";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 import { apiRateLimiter } from "./middleware/rateLimit";
 import { adminRouter } from "./modules/admin/admin.routes";
@@ -60,6 +61,7 @@ export function createApp() {
   });
 
   app.use("/api", apiRateLimiter);
+  app.use("/api", csrfProtection);
 
   app.use("/api/auth", authRouter);
   app.use("/api/users", usersRouter);

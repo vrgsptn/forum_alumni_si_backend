@@ -1,7 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
-import { Role } from "@prisma/client";
+import { AccountStatus } from "@prisma/client";
 import { prisma } from "../config/db";
 import { env } from "../config/env";
+import {
+  hasPermission,
+  isAdminRole,
+  type AdminPermission,
+} from "../config/permissions";
 import { sha256 } from "../utils/crypto";
 import { AppError } from "../utils/response";
 
@@ -21,7 +26,11 @@ async function resolveSession(req: Request): Promise<void> {
     return;
   }
 
-  if (session.expiresAt <= new Date() || !session.user.isActive) {
+  if (
+    session.expiresAt <= new Date() ||
+    session.user.accountStatus !== AccountStatus.ACTIVE ||
+    !session.user.isActive
+  ) {
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
     return;
   }
@@ -51,12 +60,32 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   }
 }
 
-export function requireAdmin(req: Request, _res: Response, next: NextFunction) {
+export function requireAnyAdmin(req: Request, _res: Response, next: NextFunction) {
   if (!req.user) {
     return next(new AppError(401, "UNAUTHORIZED", "Autentikasi diperlukan."));
   }
-  if (req.user.role !== Role.ADMIN) {
+  if (!isAdminRole(req.user.role)) {
     return next(new AppError(403, "FORBIDDEN", "Akses khusus administrator."));
   }
   next();
+}
+
+export const requireAdmin = requireAnyAdmin;
+
+export function requirePermission(permission: AdminPermission) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return next(new AppError(401, "UNAUTHORIZED", "Autentikasi diperlukan."));
+    }
+    if (!hasPermission(req.user.role, permission)) {
+      return next(
+        new AppError(
+          403,
+          "FORBIDDEN",
+          `Anda tidak memiliki izin (${permission}) untuk melakukan aksi ini.`
+        )
+      );
+    }
+    next();
+  };
 }
