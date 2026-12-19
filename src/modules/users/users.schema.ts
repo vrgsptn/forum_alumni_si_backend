@@ -7,9 +7,9 @@ const nullableText = (maxLen: number) =>
     .string()
     .trim()
     .max(maxLen)
-    .optional()
     .nullable()
-    .transform((val) => (val && val.length > 0 ? val : null));
+    .transform((val) => (val && val.length > 0 ? val : null))
+    .optional();
 
 export const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Nama lengkap minimal 2 karakter.").max(120).optional(),
@@ -21,6 +21,7 @@ export const updateProfileSchema = z.object({
     .optional()
     .nullable(),
   roleTitle: nullableText(120),
+  headline: nullableText(160),
   company: nullableText(120),
   concentration: nullableText(120),
   bio: nullableText(1000),
@@ -28,17 +29,16 @@ export const updateProfileSchema = z.object({
     .string()
     .trim()
     .max(30)
-    .optional()
     .nullable()
     .transform((val) => (val && val.length > 0 ? val : null))
     .refine((val) => val === null || /^[+\d\s()-]{6,30}$/.test(val), {
       message: "Format nomor telepon tidak valid.",
-    }),
+    })
+    .optional(),
   linkedinUrl: z
     .string()
     .trim()
     .max(255)
-    .optional()
     .nullable()
     .transform((val) => (val && val.length > 0 ? val : null))
     .refine(
@@ -52,7 +52,8 @@ export const updateProfileSchema = z.object({
         }
       },
       { message: "Format URL LinkedIn tidak valid." }
-    ),
+    )
+    .optional(),
   city: nullableText(100),
 });
 

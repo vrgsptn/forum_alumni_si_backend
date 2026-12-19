@@ -1,4 +1,10 @@
-import type { User } from "@prisma/client";
+import type {
+  User,
+  UserCertificate,
+  UserExperience,
+  UserSkill,
+  UserSocialLink,
+} from "@prisma/client";
 import { getRolePermissions } from "../config/permissions";
 
 export interface SanitizeUserOptions {
@@ -6,6 +12,16 @@ export interface SanitizeUserOptions {
   rolePermissions?: string[];
   permissionOverrides?: unknown[];
   overrideCount?: number;
+}
+
+export interface DirectoryUserSource extends User {
+  socialLinks?: UserSocialLink[];
+  _count?: {
+    socialLinks: number;
+    certificates: number;
+    experiences: number;
+    skills: number;
+  };
 }
 
 export function sanitizeUser(user: User, options?: SanitizeUserOptions) {
@@ -35,6 +51,7 @@ export function sanitizeUser(user: User, options?: SanitizeUserOptions) {
       ? { overrideCount: options.overrideCount }
       : {}),
     roleTitle: user.roleTitle,
+    headline: user.headline,
     company: user.company,
     bio: user.bio,
     phone: user.phone,
@@ -67,7 +84,61 @@ export function sanitizeAdminUser(user: User, options?: SanitizeUserOptions) {
   };
 }
 
-export function sanitizeDirectoryUser(user: User) {
+export function sanitizeSocialLink(link: UserSocialLink) {
+  return {
+    id: link.id,
+    platform: link.platform,
+    label: link.label,
+    url: link.url,
+    displayOrder: link.displayOrder,
+    createdAt: link.createdAt.toISOString(),
+    updatedAt: link.updatedAt.toISOString(),
+  };
+}
+
+export function sanitizeCertificate(cert: UserCertificate) {
+  return {
+    id: cert.id,
+    name: cert.name,
+    issuer: cert.issuer,
+    issueDate: cert.issueDate ? cert.issueDate.toISOString() : null,
+    expiryDate: cert.expiryDate ? cert.expiryDate.toISOString() : null,
+    credentialId: cert.credentialId,
+    credentialUrl: cert.credentialUrl,
+    description: cert.description,
+    displayOrder: cert.displayOrder,
+    createdAt: cert.createdAt.toISOString(),
+    updatedAt: cert.updatedAt.toISOString(),
+  };
+}
+
+export function sanitizeExperience(exp: UserExperience) {
+  return {
+    id: exp.id,
+    title: exp.title,
+    company: exp.company,
+    employmentType: exp.employmentType,
+    location: exp.location,
+    startDate: exp.startDate.toISOString(),
+    endDate: exp.endDate ? exp.endDate.toISOString() : null,
+    isCurrent: exp.isCurrent,
+    description: exp.description,
+    displayOrder: exp.displayOrder,
+    createdAt: exp.createdAt.toISOString(),
+    updatedAt: exp.updatedAt.toISOString(),
+  };
+}
+
+export function sanitizeSkill(skill: UserSkill) {
+  return {
+    id: skill.id,
+    name: skill.name,
+    displayOrder: skill.displayOrder,
+    createdAt: skill.createdAt.toISOString(),
+  };
+}
+
+export function sanitizeDirectoryUser(user: DirectoryUserSource) {
   return {
     id: user.id,
     nim: user.nim,
@@ -81,6 +152,7 @@ export function sanitizeDirectoryUser(user: User) {
     academicStatus: user.academicStatus,
     role: user.role,
     roleTitle: user.roleTitle,
+    headline: user.headline,
     company: user.company,
     bio: user.bio,
     linkedinUrl: user.linkedinUrl,
@@ -89,5 +161,56 @@ export function sanitizeDirectoryUser(user: User) {
     ...(user.showPhoneInDirectory && user.phone ? { phone: user.phone } : {}),
     isVerified: user.isVerified,
     verificationStatus: user.verificationStatus,
+    ...(user.socialLinks !== undefined
+      ? { socialLinks: user.socialLinks.map(sanitizeSocialLink) }
+      : {}),
+    ...(user._count !== undefined ? { _count: user._count } : {}),
+  };
+}
+
+export function sanitizePublicUser(
+  user: User,
+  options?: {
+    isSelf?: boolean;
+    includeEmail?: boolean;
+    includePhone?: boolean;
+    socialLinks?: UserSocialLink[];
+    certificates?: UserCertificate[];
+    experiences?: UserExperience[];
+    skills?: UserSkill[];
+  }
+) {
+  const showEmail = options?.includeEmail ?? user.showEmailInDirectory;
+  const showPhone = options?.includePhone ?? user.showPhoneInDirectory;
+
+  return {
+    id: user.id,
+    nim: user.nim,
+    fullName: user.fullName,
+    cohortYear: user.cohortYear,
+    graduationYear: user.graduationYear,
+    university: user.university,
+    faculty: user.faculty,
+    studyProgram: user.studyProgram,
+    concentration: user.concentration,
+    academicStatus: user.academicStatus,
+    role: user.role,
+    roleTitle: user.roleTitle,
+    headline: user.headline,
+    company: user.company,
+    bio: user.bio,
+    linkedinUrl: user.linkedinUrl,
+    city: user.city,
+    ...(showEmail ? { email: user.email } : {}),
+    ...(showPhone && user.phone ? { phone: user.phone } : {}),
+    isVerified: user.isVerified,
+    verificationStatus: user.verificationStatus,
+    isVisibleInDirectory: user.isVisibleInDirectory,
+    createdAt: user.createdAt.toISOString(),
+    ...(options?.isSelf !== undefined ? { isSelf: options.isSelf } : {}),
+    socialLinks: (options?.socialLinks ?? []).map(sanitizeSocialLink),
+    certificates: (options?.certificates ?? []).map(sanitizeCertificate),
+    experiences: (options?.experiences ?? []).map(sanitizeExperience),
+    skills: (options?.skills ?? []).map(sanitizeSkill),
   };
 }

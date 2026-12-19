@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import type { Request, Response } from "express";
+import { z } from "zod";
 import { env } from "../../config/env";
 import { AppError, sendSuccess } from "../../utils/response";
 import { sanitizeUser } from "../../utils/userSerializer";
@@ -13,6 +14,7 @@ import {
 import {
   changeMyPassword,
   getMyRegistrationHistory,
+  getPublicUserProfile,
   getUsersDirectory,
   resubmitMyVerification,
   updateMyPrivacy,
@@ -149,4 +151,13 @@ export async function directoryController(req: Request, res: Response) {
     },
     meta: result.meta,
   });
+}
+
+export async function publicUserController(req: Request, res: Response) {
+  const { id } = z
+    .object({ id: z.string().uuid("ID pengguna tidak valid.") })
+    .parse(req.params);
+  const profile = await getPublicUserProfile(id, req.user!, req.permissions);
+
+  return sendSuccess(res, 200, { data: { user: profile } });
 }

@@ -6,6 +6,7 @@ import {
   directoryController,
   getMeController,
   getRegistrationHistoryController,
+  publicUserController,
   resubmitVerificationController,
   updateMeController,
   updatePrivacyController,
@@ -42,3 +43,4 @@ usersRouter.post(
   uploadVerificationDocumentController
 );
 usersRouter.get("/directory", requireAuth, requireVerifiedMember, directoryController);
+usersRouter.get("/:id", requireAuth, publicUserController);

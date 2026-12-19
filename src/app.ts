@@ -18,6 +18,8 @@ import { notificationsRouter } from "./modules/notifications/notifications.route
 import { reportsRouter } from "./modules/reports/reports.routes";
 import { requestsRouter } from "./modules/requests/requests.routes";
 import { threadsRouter } from "./modules/threads/threads.routes";
+import { profilePortfolioRouter } from "./modules/users/profilePortfolio.routes";
+import { socialLinksRouter } from "./modules/users/socialLinks.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { sendError, sendSuccess } from "./utils/response";
 
@@ -67,6 +69,8 @@ export function createApp() {
   app.use("/api", csrfProtection);
 
   app.use("/api/auth", authRouter);
+  app.use("/api/users", socialLinksRouter);
+  app.use("/api/users", profilePortfolioRouter);
   app.use("/api/users", usersRouter);
   app.use("/api/categories", categoriesRouter);
   app.use("/api/threads", threadsRouter);

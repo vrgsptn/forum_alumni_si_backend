@@ -3,18 +3,27 @@ import path from "node:path";
 import bcrypt from "bcryptjs";
 import {
   AccountStatus,
-  Role,
+  ModerationStatus,
   VerificationStatus,
   type Prisma,
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { isSuperAdminRole, type AppPermission } from "../../config/permissions";
 import { resolveUserPermissions } from "../../config/permissionStore";
+import { isVerifiedStatus } from "../../middleware/auth";
 import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
-import { serializeRegistrationHistory } from "../../utils/serializers";
-import { sanitizeDirectoryUser, sanitizeUser } from "../../utils/userSerializer";
+import {
+  serializeCategory,
+  serializeRegistrationHistory,
+} from "../../utils/serializers";
+import {
+  sanitizeDirectoryUser,
+  sanitizePublicUser,
+  sanitizeUser,
+} from "../../utils/userSerializer";
 import type {
   ChangePasswordInput,
   DirectoryQueryInput,
@@ -31,6 +40,7 @@ export async function updateMyProfile(userId: string, input: UpdateProfileInput)
   if (input.fullName !== undefined) data.fullName = input.fullName;
   if (input.graduationYear !== undefined) data.graduationYear = input.graduationYear;
   if (input.roleTitle !== undefined) data.roleTitle = input.roleTitle;
+  if (input.headline !== undefined) data.headline = input.headline;
   if (input.company !== undefined) data.company = input.company;
   if (input.concentration !== undefined) data.concentration = input.concentration;
   if (input.bio !== undefined) data.bio = input.bio;
@@ -319,6 +329,20 @@ export async function getUsersDirectory(query: DirectoryQueryInput) {
     prisma.user.count({ where }),
     prisma.user.findMany({
       where,
+      include: {
+        socialLinks: {
+          orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+          take: 3,
+        },
+        _count: {
+          select: {
+            socialLinks: true,
+            certificates: true,
+            experiences: true,
+            skills: true,
+          },
+        },
+      },
       orderBy: [{ isVerified: "desc" }, { cohortYear: "desc" }, { fullName: "asc" }],
       skip,
       take: query.limit,
@@ -364,5 +388,182 @@ export async function getUsersDirectory(query: DirectoryQueryInput) {
       total,
       totalPages,
     },
+  };
+}
+
+export async function getPublicUserProfile(
+  targetUserId: string,
+  viewer: User,
+  viewerPermissions?: ReadonlySet<AppPermission>
+) {
+  const isSelf = viewer.id === targetUserId;
+  const canAdminReadUsers =
+    isSuperAdminRole(viewer.role) ||
+    Boolean(viewerPermissions?.has("users.read"));
+  const hasAdminAccess =
+    canAdminReadUsers || Boolean(viewerPermissions?.has("admin.access"));
+
+  if (!isSelf && !hasAdminAccess && !isVerifiedStatus(viewer)) {
+    throw new AppError(
+      403,
+      "VERIFICATION_REQUIRED",
+      "Akun Anda harus terverifikasi untuk melihat profil anggota lain.",
+      {
+        verificationStatus: viewer.verificationStatus,
+        isVerified: viewer.isVerified,
+      }
+    );
+  }
+
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    include: {
+      socialLinks: {
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      },
+      certificates: {
+        orderBy: [{ displayOrder: "asc" }, { issueDate: "desc" }, { createdAt: "desc" }],
+      },
+      experiences: {
+        orderBy: [
+          { isCurrent: "desc" },
+          { startDate: "desc" },
+          { displayOrder: "asc" },
+          { createdAt: "desc" },
+        ],
+      },
+      skills: {
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      },
+    },
+  });
+
+  if (!target) {
+    throw new AppError(404, "USER_NOT_FOUND", "Profil pengguna tidak ditemukan.");
+  }
+
+  const isPubliclyVisible =
+    target.isActive &&
+    target.accountStatus === AccountStatus.ACTIVE &&
+    target.isVerified &&
+    target.verificationStatus === VerificationStatus.APPROVED &&
+    target.isVisibleInDirectory;
+
+  if (!isSelf && !canAdminReadUsers && !isPubliclyVisible) {
+    throw new AppError(
+      404,
+      "USER_NOT_FOUND",
+      "Profil pengguna tidak ditemukan atau tidak tersedia untuk dilihat publik."
+    );
+  }
+
+  const threadWhere: Prisma.ThreadWhereInput = {
+    authorId: target.id,
+    moderationStatus: ModerationStatus.APPROVED,
+  };
+  const jobWhere: Prisma.JobPostingWhereInput = {
+    referrerId: target.id,
+    moderationStatus: ModerationStatus.APPROVED,
+    isActive: true,
+  };
+  const eventWhere: Prisma.EventWhereInput = {
+    creatorId: target.id,
+    moderationStatus: ModerationStatus.APPROVED,
+  };
+
+  const [
+    threadCount,
+    jobCount,
+    eventCount,
+    recentThreads,
+    recentJobs,
+    recentEvents,
+  ] = await Promise.all([
+    prisma.thread.count({ where: threadWhere }),
+    prisma.jobPosting.count({ where: jobWhere }),
+    prisma.event.count({ where: eventWhere }),
+    prisma.thread.findMany({
+      where: threadWhere,
+      include: {
+        category: true,
+        _count: {
+          select: {
+            replies: true,
+            supports: true,
+            bookmarks: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+    prisma.jobPosting.findMany({
+      where: jobWhere,
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+    prisma.event.findMany({
+      where: eventWhere,
+      orderBy: { eventDate: "desc" },
+      take: 5,
+    }),
+  ]);
+
+  const includeEmail = isSelf || canAdminReadUsers || target.showEmailInDirectory;
+  const includePhone = isSelf || canAdminReadUsers || target.showPhoneInDirectory;
+
+  const baseProfile = sanitizePublicUser(target, {
+    isSelf,
+    includeEmail,
+    includePhone,
+    socialLinks: target.socialLinks,
+    certificates: target.certificates,
+    experiences: target.experiences,
+    skills: target.skills,
+  });
+
+  return {
+    ...baseProfile,
+    stats: {
+      threadCount,
+      jobCount,
+      eventCount,
+    },
+    recentThreads: recentThreads.map((t) => ({
+      id: t.id,
+      title: t.title,
+      body: t.body,
+      isPinned: t.isPinned,
+      createdAt: t.createdAt.toISOString(),
+      updatedAt: t.updatedAt.toISOString(),
+      category: serializeCategory(t.category),
+      _count: {
+        replies: t._count.replies,
+        supports: t._count.supports,
+        bookmarks: t._count.bookmarks,
+      },
+    })),
+    recentJobs: recentJobs.map((j) => ({
+      id: j.id,
+      roleTitle: j.roleTitle,
+      company: j.company,
+      workMode: j.workMode,
+      location: j.location,
+      description: j.description,
+      applicationUrl: j.applicationUrl,
+      isActive: j.isActive,
+      createdAt: j.createdAt.toISOString(),
+      updatedAt: j.updatedAt.toISOString(),
+    })),
+    recentEvents: recentEvents.map((e) => ({
+      id: e.id,
+      title: e.title,
+      description: e.description,
+      format: e.format,
+      location: e.location,
+      eventDate: e.eventDate.toISOString(),
+      createdAt: e.createdAt.toISOString(),
+      updatedAt: e.updatedAt.toISOString(),
+    })),
   };
 }
