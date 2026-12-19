@@ -128,7 +128,14 @@ export async function logoutController(req: Request, res: Response) {
 
 export async function meController(req: Request, res: Response) {
   return sendSuccess(res, 200, {
-    data: { user: sanitizeUser(req.user!) },
+    data: {
+      user: sanitizeUser(req.user!, {
+        permissions: req.permissionList,
+        rolePermissions: req.rolePermissions,
+        permissionOverrides: req.permissionOverrides,
+        overrideCount: req.permissionOverrides?.length,
+      }),
+    },
   });
 }
 

@@ -1,7 +1,16 @@
 import type { User } from "@prisma/client";
 import { getRolePermissions } from "../config/permissions";
 
-export function sanitizeUser(user: User) {
+export interface SanitizeUserOptions {
+  permissions?: string[];
+  rolePermissions?: string[];
+  permissionOverrides?: unknown[];
+  overrideCount?: number;
+}
+
+export function sanitizeUser(user: User, options?: SanitizeUserOptions) {
+  const effectivePermissions = options?.permissions ?? getRolePermissions(user.role);
+
   return {
     id: user.id,
     nim: user.nim,
@@ -15,7 +24,16 @@ export function sanitizeUser(user: User) {
     concentration: user.concentration,
     academicStatus: user.academicStatus,
     role: user.role,
-    permissions: getRolePermissions(user.role),
+    permissions: effectivePermissions,
+    ...(options?.rolePermissions !== undefined
+      ? { rolePermissions: options.rolePermissions }
+      : {}),
+    ...(options?.permissionOverrides !== undefined
+      ? { permissionOverrides: options.permissionOverrides }
+      : {}),
+    ...(options?.overrideCount !== undefined
+      ? { overrideCount: options.overrideCount }
+      : {}),
     roleTitle: user.roleTitle,
     company: user.company,
     bio: user.bio,
@@ -40,9 +58,9 @@ export function sanitizeUser(user: User) {
   };
 }
 
-export function sanitizeAdminUser(user: User) {
+export function sanitizeAdminUser(user: User, options?: SanitizeUserOptions) {
   return {
-    ...sanitizeUser(user),
+    ...sanitizeUser(user, options),
     internalAdminNote: user.internalAdminNote,
     failedLoginAttempts: user.failedLoginAttempts,
     lockedUntil: user.lockedUntil,

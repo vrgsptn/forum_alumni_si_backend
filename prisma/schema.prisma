@@ -88,6 +88,11 @@ enum AnnouncementCategory {
   Umum
 }
 
+enum PermissionEffect {
+  GRANT
+  REVOKE
+}
+
 model User {
   id                   String             @id @default(uuid())
   nim                  String             @unique
@@ -144,8 +149,10 @@ model User {
   statusChangesMade      RegistrationStatusHistory[] @relation("StatusHistoryActor")
   changeRequests         ProfileChangeRequest[]      @relation("ChangeRequestUser")
   changeRequestsReviewed ProfileChangeRequest[]      @relation("ChangeRequestReviewer")
-  reportsSubmitted       UserReport[]                @relation("ReportReporter")
-  reportsAssigned        UserReport[]                @relation("ReportAssignee")
+  reportsSubmitted           UserReport[]                @relation("ReportReporter")
+  reportsAssigned            UserReport[]                @relation("ReportAssignee")
+  permissionOverrides        UserPermissionOverride[]    @relation("UserPermissionOverrides")
+  permissionOverridesGranted UserPermissionOverride[]    @relation("PermissionOverrideGrantor")
 
   @@index([cohortYear])
   @@index([academicStatus])
@@ -450,4 +457,34 @@ model UserReport {
   @@index([status, createdAt])
   @@index([reporterId])
   @@map("user_reports")
+}
+
+model RolePermission {
+  id         String   @id @default(uuid())
+  role       Role
+  permission String
+  createdAt  DateTime @default(now())
+
+  @@unique([role, permission])
+  @@index([role])
+  @@map("role_permissions")
+}
+
+model UserPermissionOverride {
+  id          String           @id @default(uuid())
+  userId      String
+  permission  String
+  effect      PermissionEffect
+  reason      String?
+  grantedById String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  user      User  @relation("UserPermissionOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("PermissionOverrideGrantor", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, permission])
+  @@index([userId])
+  @@index([permission, effect])
+  @@map("user_permission_overrides")
 }

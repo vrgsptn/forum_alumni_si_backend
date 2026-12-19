@@ -14,6 +14,7 @@ import {
   Role,
   VerificationStatus,
 } from "@prisma/client";
+import { DEFAULT_ROLE_PERMISSIONS_MAP } from "../src/config/permissions";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -920,6 +921,21 @@ async function main() {
           summary: "Menangguhkan akun Citra Lestari karena pelanggaran pedoman komunitas.",
         },
       ],
+    });
+  }
+
+  // 10. Seed default role_permissions ONLY when table is completely empty
+  const rolePermissionsCount = await prisma.rolePermission.count();
+  if (rolePermissionsCount === 0) {
+    const rolePermRows: Array<{ role: Role; permission: string }> = [];
+    for (const role of Object.values(Role)) {
+      for (const permission of DEFAULT_ROLE_PERMISSIONS_MAP[role]) {
+        rolePermRows.push({ role, permission });
+      }
+    }
+    await prisma.rolePermission.createMany({
+      data: rolePermRows,
+      skipDuplicates: true,
     });
   }
 

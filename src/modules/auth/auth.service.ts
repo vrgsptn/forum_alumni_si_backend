@@ -8,7 +8,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
-import { isAdminRole } from "../../config/permissions";
+import { resolveUserPermissions } from "../../config/permissionStore";
 import { recordAuditLog } from "../../utils/audit";
 import {
   generateOtp6,
@@ -152,13 +152,18 @@ async function authenticateCredentialsAndCreateSession(
     throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
   }
 
-  if (options.requireAdminRole && !isAdminRole(user.role)) {
+  const resolvedPermissions = await resolveUserPermissions(user);
+
+  if (
+    options.requireAdminRole &&
+    !resolvedPermissions.effectivePermissions.includes("admin.access")
+  ) {
     await recordAuditLog({
       actor: user,
       action: "ADMIN_LOGIN_DENIED",
       targetType: "AUTH",
       targetId: user.id,
-      summary: `Percobaan login admin ditolak untuk akun non-admin (${user.email}).`,
+      summary: `Percobaan login admin ditolak untuk akun tanpa izin admin.access (${user.email}).`,
       ipAddress: metadata.ipAddress,
     });
     throw new AppError(
@@ -214,7 +219,12 @@ async function authenticateCredentialsAndCreateSession(
   }
 
   return {
-    user: sanitizeUser(updatedUser),
+    user: sanitizeUser(updatedUser, {
+      permissions: resolvedPermissions.effectivePermissions,
+      rolePermissions: resolvedPermissions.rolePermissions,
+      permissionOverrides: resolvedPermissions.overrides,
+      overrideCount: resolvedPermissions.overrides.length,
+    }),
     rawSessionToken,
     expiresAt,
     ttlMs: ttlDays * 24 * 60 * 60 * 1000,
@@ -294,12 +304,20 @@ export async function registerUser(
     fullName: user.fullName,
   });
 
-  const registry = await prisma.academicRegistry.findUnique({
-    where: { nim: user.nim },
-  });
+  const [registry, resolvedPermissions] = await Promise.all([
+    prisma.academicRegistry.findUnique({
+      where: { nim: user.nim },
+    }),
+    resolveUserPermissions(user, []),
+  ]);
 
   return {
-    user: sanitizeUser(user),
+    user: sanitizeUser(user, {
+      permissions: resolvedPermissions.effectivePermissions,
+      rolePermissions: resolvedPermissions.rolePermissions,
+      permissionOverrides: resolvedPermissions.overrides,
+      overrideCount: resolvedPermissions.overrides.length,
+    }),
     requiresEmailVerification: true,
     registryMatched: matchesAcademicRegistry(registry, user),
   };
@@ -447,8 +465,15 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
     });
   }
 
+  const resolvedPermissions = await resolveUserPermissions(updatedUser);
+
   return {
-    user: sanitizeUser(updatedUser),
+    user: sanitizeUser(updatedUser, {
+      permissions: resolvedPermissions.effectivePermissions,
+      rolePermissions: resolvedPermissions.rolePermissions,
+      permissionOverrides: resolvedPermissions.overrides,
+      overrideCount: resolvedPermissions.overrides.length,
+    }),
     verificationStatus: updatedUser.verificationStatus,
     registryMatched: isRegistryMatched,
   };
