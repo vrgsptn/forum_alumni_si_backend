@@ -4,6 +4,7 @@ import {
   ChangeRequestStatus,
   ChangeRequestType,
   ModerationStatus,
+  PermissionEffect,
   ReportStatus,
   ReportTargetType,
   Role,
@@ -194,6 +195,25 @@ export const updateUserRoleSchema = z.object({
   role: z.nativeEnum(Role, {
     message: "Role pengguna tidak valid.",
   }),
+  clearOverrides: z.boolean().optional().default(false),
+});
+
+export const updateRolePermissionsSchema = z.object({
+  permissions: z.array(z.string().trim().min(1)).max(100),
+});
+
+export const updateUserPermissionsSchema = z.object({
+  overrides: z
+    .array(
+      z.object({
+        permission: z.string().trim().min(1),
+        effect: z.nativeEnum(PermissionEffect, {
+          message: "Efek override harus GRANT atau REVOKE.",
+        }),
+        reason: nullableText(500),
+      })
+    )
+    .max(100),
 });
 
 export const createAdminAccountSchema = z.object({
@@ -323,6 +343,12 @@ export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>;
 export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>;
 export type UpdateAccountStatusInput = z.infer<typeof updateAccountStatusSchema>;
 export type UpdateUserRoleInput = z.infer<typeof updateUserRoleSchema>;
+export type UpdateRolePermissionsInput = z.infer<
+  typeof updateRolePermissionsSchema
+>;
+export type UpdateUserPermissionsInput = z.infer<
+  typeof updateUserPermissionsSchema
+>;
 export type CreateAdminAccountInput = z.infer<typeof createAdminAccountSchema>;
 export type ReviewVerificationInput = z.infer<typeof reviewVerificationSchema>;
 export type AdminChangeRequestsQueryInput = z.infer<

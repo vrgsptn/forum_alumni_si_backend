@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import type { Request, Response } from "express";
 import { VerificationStatus } from "@prisma/client";
-import { hasPermission } from "../../config/permissions";
 import { AppError, sendSuccess } from "../../utils/response";
 import { getParamId } from "../../utils/serializers";
 import {
@@ -17,6 +16,13 @@ import {
   updateRegistrationInternalNote,
   updateRegistrationStatus,
 } from "./admin.governance.service";
+import {
+  getRbacCatalog,
+  getUserPermissionsDetail,
+  resetRolePermissions,
+  updateRolePermissions,
+  updateUserPermissionOverrides,
+} from "./admin.rbac.service";
 import {
   adminChangeRequestsQuerySchema,
   adminCreateUserSchema,
@@ -38,6 +44,8 @@ import {
   updateAccountStatusSchema,
   updateRegistrationNoteSchema,
   updateRegistrationStatusSchema,
+  updateRolePermissionsSchema,
+  updateUserPermissionsSchema,
   updateUserRoleSchema,
 } from "./admin.schema";
 import {
@@ -209,7 +217,12 @@ export async function getAdminUserDetailController(req: Request, res: Response) 
 
 export async function createAdminUserController(req: Request, res: Response) {
   const parsed = adminCreateUserSchema.parse(req.body);
-  const user = await createAdminUser(parsed, req.user!, req.ip ?? null);
+  const user = await createAdminUser(
+    parsed,
+    req.user!,
+    req.permissions!,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 201, {
     data: { user },
@@ -220,7 +233,13 @@ export async function createAdminUserController(req: Request, res: Response) {
 export async function updateAdminUserController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
   const parsed = adminUpdateUserSchema.parse(req.body);
-  const user = await updateAdminUser(id, parsed, req.user!, req.ip ?? null);
+  const user = await updateAdminUser(
+    id,
+    parsed,
+    req.user!,
+    req.permissions!,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 200, {
     data: { user },
@@ -237,6 +256,7 @@ export async function updateUserAccountStatusController(
   const user = await updateUserAccountStatus(
     id,
     req.user!,
+    req.permissions!,
     parsed,
     req.ip ?? null
   );
@@ -250,7 +270,13 @@ export async function updateUserAccountStatusController(
 export async function updateUserRoleController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
   const parsed = updateUserRoleSchema.parse(req.body);
-  const user = await updateUserRole(id, req.user!, parsed, req.ip ?? null);
+  const user = await updateUserRole(
+    id,
+    req.user!,
+    req.permissions!,
+    parsed,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 200, {
     data: { user },
@@ -260,7 +286,7 @@ export async function updateUserRoleController(req: Request, res: Response) {
 
 export async function deleteAdminUserController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
-  await deleteAdminUser(id, req.user!, req.ip ?? null);
+  await deleteAdminUser(id, req.user!, req.permissions!, req.ip ?? null);
 
   return sendSuccess(res, 200, {
     data: null,
@@ -290,11 +316,85 @@ export async function getVerificationDocumentController(
   res: Response
 ) {
   const userId = getParamId(req.params.userId);
-  const doc = await resolveVerificationDocument(userId, req.user!);
+  const doc = await resolveVerificationDocument(
+    userId,
+    req.user!,
+    req.permissions!
+  );
 
   res.setHeader("Content-Type", doc.contentType);
   res.setHeader("Content-Disposition", `inline; filename="${doc.filename}"`);
   fs.createReadStream(doc.filePath).pipe(res);
+}
+
+export async function getRbacCatalogController(_req: Request, res: Response) {
+  const catalog = await getRbacCatalog();
+  return sendSuccess(res, 200, {
+    data: catalog,
+  });
+}
+
+export async function updateRolePermissionsController(
+  req: Request,
+  res: Response
+) {
+  const role = getParamId(req.params.role);
+  const parsed = updateRolePermissionsSchema.parse(req.body);
+  const result = await updateRolePermissions(
+    role,
+    parsed,
+    req.user!,
+    req.ip ?? null
+  );
+
+  return sendSuccess(res, 200, {
+    data: result,
+    message: `Hak akses role ${role} berhasil diperbarui.`,
+  });
+}
+
+export async function resetRolePermissionsController(
+  req: Request,
+  res: Response
+) {
+  const role = getParamId(req.params.role);
+  const result = await resetRolePermissions(role, req.user!, req.ip ?? null);
+
+  return sendSuccess(res, 200, {
+    data: result,
+    message: `Hak akses role ${role} berhasil direset ke default.`,
+  });
+}
+
+export async function getUserPermissionsController(
+  req: Request,
+  res: Response
+) {
+  const id = getParamId(req.params.id);
+  const detail = await getUserPermissionsDetail(id);
+
+  return sendSuccess(res, 200, {
+    data: detail,
+  });
+}
+
+export async function updateUserPermissionsController(
+  req: Request,
+  res: Response
+) {
+  const id = getParamId(req.params.id);
+  const parsed = updateUserPermissionsSchema.parse(req.body);
+  const result = await updateUserPermissionOverrides(
+    id,
+    parsed,
+    req.user!,
+    req.ip ?? null
+  );
+
+  return sendSuccess(res, 200, {
+    data: result,
+    message: "Penyesuaian izin pengguna berhasil disimpan.",
+  });
 }
 
 export async function listChangeRequestsController(req: Request, res: Response) {
@@ -360,8 +460,8 @@ export async function getEventParticipantsController(
   res: Response
 ) {
   if (
-    !hasPermission(req.user!.role, "content.manage") &&
-    !hasPermission(req.user!.role, "analytics.read")
+    !req.permissions!.has("content.manage") &&
+    !req.permissions!.has("analytics.read")
   ) {
     throw new AppError(
       403,

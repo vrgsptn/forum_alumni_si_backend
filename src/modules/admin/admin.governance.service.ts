@@ -93,7 +93,7 @@ export async function listRegistrations(query: AdminRegistrationsQueryInput) {
   ]);
 
   return {
-    items: users.map(sanitizeAdminUser),
+    items: users.map((u) => sanitizeAdminUser(u)),
     meta: {
       page: query.page,
       limit: query.limit,

@@ -7,6 +7,7 @@ import {
   AccountStatus,
   ChangeRequestStatus,
   ModerationStatus,
+  PermissionEffect,
   Prisma,
   ReportStatus,
   Role,
@@ -15,7 +16,16 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
-import { ADMIN_ROLES, hasPermission } from "../../config/permissions";
+import {
+  ADMIN_ROLES,
+  isAdminRole,
+  isSuperAdminRole,
+  type AppPermission,
+} from "../../config/permissions";
+import {
+  resolveUserPermissions,
+  resolveUsersPermissionsBatch,
+} from "../../config/permissionStore";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import {
@@ -318,7 +328,7 @@ export async function getAdminOverview(period: PeriodQueryInput["period"]) {
     };
   });
 
-  const actionQueue = actionQueueUsers.map(sanitizeAdminUser);
+  const actionQueue = actionQueueUsers.map((u) => sanitizeAdminUser(u));
 
   return {
     metrics: {
@@ -548,10 +558,17 @@ export async function listAdminUsers(query: AdminUsersQueryInput) {
     }),
   ]);
 
+  const permsMap = await resolveUsersPermissionsBatch(users);
   const totalPages = Math.max(1, Math.ceil(total / query.limit));
 
   return {
-    items: users.map(sanitizeAdminUser),
+    items: users.map((u) => {
+      const resolved = permsMap.get(u.id);
+      return sanitizeAdminUser(u, {
+        permissions: resolved?.effectivePermissions,
+        overrideCount: resolved?.overrides.length ?? 0,
+      });
+    }),
     meta: {
       page: query.page,
       limit: query.limit,
@@ -559,6 +576,36 @@ export async function listAdminUsers(query: AdminUsersQueryInput) {
       totalPages,
     },
   };
+}
+
+async function assertNotLastActiveSuperAdmin(
+  tx: Prisma.TransactionClient | typeof prisma,
+  targetUser: Pick<User, "id" | "role" | "accountStatus" | "isActive">
+) {
+  if (
+    !isSuperAdminRole(targetUser.role) ||
+    targetUser.accountStatus !== AccountStatus.ACTIVE ||
+    !targetUser.isActive
+  ) {
+    return;
+  }
+
+  const remainingActiveSuperAdmins = await tx.user.count({
+    where: {
+      id: { not: targetUser.id },
+      role: { in: [Role.SUPER_ADMIN, Role.ADMIN] },
+      accountStatus: AccountStatus.ACTIVE,
+      isActive: true,
+    },
+  });
+
+  if (remainingActiveSuperAdmins === 0) {
+    throw new AppError(
+      400,
+      "LAST_SUPER_ADMIN",
+      "Tidak dapat menurunkan, menangguhkan, atau menghapus Super Admin aktif terakhir."
+    );
+  }
 }
 
 export async function getAdminUserDetail(userId: string) {
@@ -571,6 +618,7 @@ export async function getAdminUserDetail(userId: string) {
     repliesCount,
     jobsCount,
     rsvpsCount,
+    overrideRows,
   ] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId } }),
     prisma.registrationStatusHistory.findMany({
@@ -602,14 +650,43 @@ export async function getAdminUserDetail(userId: string) {
     prisma.threadReply.count({ where: { authorId: userId } }),
     prisma.jobPosting.count({ where: { referrerId: userId } }),
     prisma.eventRsvp.count({ where: { userId } }),
+    prisma.userPermissionOverride.findMany({
+      where: { userId },
+      include: {
+        grantedBy: {
+          select: { id: true, fullName: true, email: true },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
   ]);
 
   if (!user) {
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
   }
 
+  const resolved = await resolveUserPermissions(user, overrideRows);
+  const serializedOverrides = overrideRows.map((ov) => ({
+    permission: ov.permission,
+    effect: ov.effect,
+    reason: ov.reason,
+    updatedAt: ov.updatedAt.toISOString(),
+    grantedBy: ov.grantedBy
+      ? {
+          id: ov.grantedBy.id,
+          fullName: ov.grantedBy.fullName,
+          email: ov.grantedBy.email,
+        }
+      : null,
+  }));
+
   return {
-    user: sanitizeAdminUser(user),
+    user: sanitizeAdminUser(user, {
+      permissions: resolved.effectivePermissions,
+      rolePermissions: resolved.rolePermissions,
+      permissionOverrides: serializedOverrides,
+      overrideCount: serializedOverrides.length,
+    }),
     registrationHistory: histories.map((h) =>
       serializeRegistrationHistory(h, { includeInternalNote: true })
     ),
@@ -627,16 +704,34 @@ export async function getAdminUserDetail(userId: string) {
 export async function createAdminUser(
   input: AdminCreateUserInput,
   actor: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   ipAddress: string | null = null
 ) {
-  if (
-    input.role !== Role.ALUMNI &&
-    !hasPermission(actor.role, "users.role")
-  ) {
+  if (input.role !== Role.ALUMNI && !actorPermissions.has("users.role")) {
     throw new AppError(
       403,
       "FORBIDDEN",
       "Anda tidak memiliki izin untuk menetapkan peran administrator."
+    );
+  }
+
+  if (isSuperAdminRole(input.role) && !isSuperAdminRole(actor.role)) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Hanya Super Admin yang dapat membuat akun dengan peran Super Admin."
+    );
+  }
+
+  const resolvedVerified =
+    input.isVerified === true ||
+    input.verificationStatus === VerificationStatus.APPROVED;
+
+  if (resolvedVerified && !actorPermissions.has("registrations.review")) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk langsung menyetujui status verifikasi akun."
     );
   }
 
@@ -655,9 +750,6 @@ export async function createAdminUser(
   }
 
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
-  const resolvedVerified =
-    input.isVerified === true ||
-    input.verificationStatus === VerificationStatus.APPROVED;
   const resolvedStatus = resolvedVerified
     ? VerificationStatus.APPROVED
     : (input.verificationStatus ?? VerificationStatus.PENDING);
@@ -730,6 +822,7 @@ export async function updateAdminUser(
   userId: string,
   input: AdminUpdateUserInput,
   actor: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   ipAddress: string | null = null
 ) {
   const existing = await prisma.user.findUnique({
@@ -740,15 +833,82 @@ export async function updateAdminUser(
   }
 
   if (
-    input.role !== undefined &&
-    input.role !== existing.role &&
-    !hasPermission(actor.role, "users.role")
+    isAdminRole(existing.role) &&
+    userId !== actor.id &&
+    !actorPermissions.has("admins.manage")
   ) {
     throw new AppError(
       403,
       "FORBIDDEN",
-      "Anda tidak memiliki izin untuk mengubah peran pengguna."
+      "Anda tidak memiliki izin untuk mengubah akun administrator."
     );
+  }
+
+  if (input.role !== undefined && input.role !== existing.role) {
+    if (userId === actor.id) {
+      throw new AppError(
+        400,
+        "CANNOT_CHANGE_OWN_ROLE",
+        "Anda tidak dapat mengubah peran akun Anda sendiri."
+      );
+    }
+    if (!actorPermissions.has("users.role")) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Anda tidak memiliki izin untuk mengubah peran pengguna."
+      );
+    }
+    if (
+      (isSuperAdminRole(existing.role) || isSuperAdminRole(input.role)) &&
+      !isSuperAdminRole(actor.role)
+    ) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Hanya Super Admin yang dapat mengubah atau menetapkan peran Super Admin."
+      );
+    }
+    if (isSuperAdminRole(existing.role) && !isSuperAdminRole(input.role)) {
+      await assertNotLastActiveSuperAdmin(prisma, existing);
+    }
+  }
+
+  const nextRequestedAccountStatus =
+    input.accountStatus !== undefined
+      ? input.accountStatus
+      : input.isActive !== undefined
+        ? input.isActive
+          ? AccountStatus.ACTIVE
+          : AccountStatus.INACTIVE
+        : undefined;
+
+  if (
+    nextRequestedAccountStatus !== undefined &&
+    nextRequestedAccountStatus !== AccountStatus.ACTIVE
+  ) {
+    if (userId === actor.id) {
+      throw new AppError(
+        400,
+        "CANNOT_MODIFY_OWN_ACCOUNT_STATUS",
+        "Anda tidak dapat menonaktifkan atau menangguhkan akun Anda sendiri."
+      );
+    }
+    await assertNotLastActiveSuperAdmin(prisma, existing);
+  }
+
+  if (
+    (input.verificationStatus !== undefined &&
+      input.verificationStatus !== existing.verificationStatus) ||
+    (input.isVerified !== undefined && input.isVerified !== existing.isVerified)
+  ) {
+    if (!actorPermissions.has("registrations.review")) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Anda tidak memiliki izin untuk mengubah status verifikasi pengguna."
+      );
+    }
   }
 
   const data: Prisma.UserUpdateInput = {};
@@ -857,6 +1017,7 @@ export async function updateAdminUser(
 export async function updateUserAccountStatus(
   userId: string,
   actor: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateAccountStatusInput,
   ipAddress: string | null = null
 ) {
@@ -871,6 +1032,18 @@ export async function updateUserAccountStatus(
   const existing = await prisma.user.findUnique({ where: { id: userId } });
   if (!existing) {
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
+  }
+
+  if (isAdminRole(existing.role) && !actorPermissions.has("admins.manage")) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk mengubah status akun administrator."
+    );
+  }
+
+  if (input.accountStatus !== AccountStatus.ACTIVE) {
+    await assertNotLastActiveSuperAdmin(prisma, existing);
   }
 
   const isActive = input.accountStatus === AccountStatus.ACTIVE;
@@ -936,6 +1109,7 @@ export async function updateUserAccountStatus(
 export async function updateUserRole(
   userId: string,
   actor: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateUserRoleInput,
   ipAddress: string | null = null
 ) {
@@ -952,11 +1126,44 @@ export async function updateUserRole(
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
   }
 
+  if (
+    isAdminRole(existing.role) &&
+    !actorPermissions.has("admins.manage") &&
+    !isSuperAdminRole(actor.role)
+  ) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk mengubah peran akun administrator."
+    );
+  }
+
+  if (
+    (isSuperAdminRole(existing.role) || isSuperAdminRole(input.role)) &&
+    !isSuperAdminRole(actor.role)
+  ) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Hanya Super Admin yang dapat mengubah atau menetapkan peran Super Admin."
+    );
+  }
+
+  if (isSuperAdminRole(existing.role) && !isSuperAdminRole(input.role)) {
+    await assertNotLastActiveSuperAdmin(prisma, existing);
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const saved = await tx.user.update({
       where: { id: userId },
       data: { role: input.role },
     });
+
+    if (input.clearOverrides) {
+      await tx.userPermissionOverride.deleteMany({
+        where: { userId },
+      });
+    }
 
     await tx.notification.create({
       data: {
@@ -974,7 +1181,11 @@ export async function updateUserRole(
         targetType: "USER",
         targetId: userId,
         summary: `Peran ${saved.fullName} (${saved.email}) diubah dari ${existing.role} menjadi ${input.role}.`,
-        metadata: { fromRole: existing.role, toRole: input.role },
+        metadata: {
+          fromRole: existing.role,
+          toRole: input.role,
+          clearOverrides: Boolean(input.clearOverrides),
+        },
         ipAddress,
       },
       tx
@@ -983,12 +1194,19 @@ export async function updateUserRole(
     return saved;
   });
 
-  return sanitizeAdminUser(updated);
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeAdminUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
 }
 
 export async function deleteAdminUser(
   userId: string,
   actor: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   ipAddress: string | null = null
 ) {
   if (userId === actor.id) {
@@ -1005,6 +1223,16 @@ export async function deleteAdminUser(
   if (!existing) {
     throw new AppError(404, "USER_NOT_FOUND", "Pengguna tidak ditemukan.");
   }
+
+  if (isAdminRole(existing.role) && !actorPermissions.has("admins.manage")) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda tidak memiliki izin untuk menghapus akun administrator."
+    );
+  }
+
+  await assertNotLastActiveSuperAdmin(prisma, existing);
 
   await prisma.$transaction(async (tx) => {
     await tx.user.delete({
@@ -1037,12 +1265,32 @@ export async function deleteAdminUser(
 export async function listAdminAccounts() {
   const admins = await prisma.user.findMany({
     where: {
-      role: { in: [...ADMIN_ROLES] },
+      OR: [
+        { role: { in: [...ADMIN_ROLES] } },
+        {
+          permissionOverrides: {
+            some: {
+              permission: "admin.access",
+              effect: PermissionEffect.GRANT,
+            },
+          },
+        },
+      ],
     },
     orderBy: [{ createdAt: "asc" }],
   });
 
-  return admins.map(sanitizeAdminUser);
+  const permsMap = await resolveUsersPermissionsBatch(admins);
+
+  return admins.map((admin) => {
+    const resolved = permsMap.get(admin.id);
+    return sanitizeAdminUser(admin, {
+      permissions: resolved?.effectivePermissions,
+      rolePermissions: resolved?.rolePermissions,
+      permissionOverrides: resolved?.overrides,
+      overrideCount: resolved?.overrides.length ?? 0,
+    });
+  });
 }
 
 export async function createAdminAccount(
@@ -1050,6 +1298,13 @@ export async function createAdminAccount(
   actor: User,
   ipAddress: string | null = null
 ) {
+  if (isSuperAdminRole(input.role) && !isSuperAdminRole(actor.role)) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Hanya Super Admin yang dapat membuat akun dengan peran Super Admin."
+    );
+  }
   const existing = await prisma.user.findFirst({
     where: {
       OR: [{ email: input.email }, { nim: input.nim }],
@@ -1109,8 +1364,12 @@ export async function createAdminAccount(
   return sanitizeAdminUser(created);
 }
 
-export async function resolveVerificationDocument(userId: string, actor: User) {
-  if (!hasPermission(actor.role, "registrations.read") && actor.id !== userId) {
+export async function resolveVerificationDocument(
+  userId: string,
+  actor: User,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
+  if (!actorPermissions.has("registrations.read") && actor.id !== userId) {
     throw new AppError(
       403,
       "FORBIDDEN",

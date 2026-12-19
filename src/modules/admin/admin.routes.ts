@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   requireAnyAdmin,
+  requireAnyPermission,
   requireAuth,
   requirePermission,
 } from "../../middleware/auth";
@@ -16,7 +17,9 @@ import {
   getAdminStatsController,
   getAdminUserDetailController,
   getEventParticipantsController,
+  getRbacCatalogController,
   getRegistrationDetailController,
+  getUserPermissionsController,
   getVerificationDocumentController,
   listAdminAccountsController,
   listAdminUsersController,
@@ -27,13 +30,16 @@ import {
   listRegistryController,
   listReportsController,
   moderateJobController,
+  resetRolePermissionsController,
   reviewChangeRequestController,
   reviewReportController,
   reviewVerificationController,
   updateAdminUserController,
   updateRegistrationNoteController,
   updateRegistrationStatusController,
+  updateRolePermissionsController,
   updateUserAccountStatusController,
+  updateUserPermissionsController,
   updateUserRoleController,
 } from "./admin.controller";
 
@@ -132,6 +138,33 @@ adminRouter.delete(
   "/users/:id",
   requirePermission("users.delete"),
   deleteAdminUserController
+);
+
+// RBAC catalog, role permissions, and per-user permission overrides
+adminRouter.get(
+  "/rbac/catalog",
+  requireAnyPermission("permissions.manage", "users.role", "admins.manage", "users.read"),
+  getRbacCatalogController
+);
+adminRouter.put(
+  "/rbac/roles/:role/permissions",
+  requirePermission("permissions.manage"),
+  updateRolePermissionsController
+);
+adminRouter.post(
+  "/rbac/roles/:role/reset",
+  requirePermission("permissions.manage"),
+  resetRolePermissionsController
+);
+adminRouter.get(
+  "/users/:id/permissions",
+  requireAnyPermission("permissions.manage", "users.role", "users.read"),
+  getUserPermissionsController
+);
+adminRouter.put(
+  "/users/:id/permissions",
+  requirePermission("permissions.manage"),
+  updateUserPermissionsController
 );
 
 // Admin accounts management
