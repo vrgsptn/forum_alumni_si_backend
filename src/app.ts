@@ -11,6 +11,7 @@ import { adminRouter } from "./modules/admin/admin.routes";
 import { announcementsRouter } from "./modules/announcements/announcements.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { categoriesRouter } from "./modules/categories/categories.routes";
+import { commentsRouter } from "./modules/comments/comments.routes";
 import { eventsRouter } from "./modules/events/events.routes";
 import { jobsRouter } from "./modules/jobs/jobs.routes";
 import { notificationsRouter } from "./modules/notifications/notifications.routes";
@@ -72,6 +73,7 @@ export function createApp() {
   app.use("/api/events", eventsRouter);
   app.use("/api/jobs", jobsRouter);
   app.use("/api/announcements", announcementsRouter);
+  app.use("/api/comments", commentsRouter);
   app.use("/api/notifications", notificationsRouter);
   app.use("/api/requests", requestsRouter);
   app.use("/api/reports", reportsRouter);
