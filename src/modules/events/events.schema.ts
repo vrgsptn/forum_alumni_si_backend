@@ -1,6 +1,18 @@
 import { EventFormat } from "@prisma/client";
 import { z } from "zod";
 
+export const listEventsQuerySchema = z.object({
+  mine: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((val) => {
+      if (typeof val === "boolean") return val;
+      if (!val) return false;
+      const lower = val.trim().toLowerCase();
+      return lower === "true" || lower === "1";
+    }),
+});
+
 export const createEventSchema = z.object({
   title: z
     .string()
@@ -54,5 +66,6 @@ export const updateEventSchema = z
     { message: "Minimal satu field harus diperbarui." }
   );
 
+export type ListEventsQueryInput = z.infer<typeof listEventsQuerySchema>;
 export type CreateEventInput = z.infer<typeof createEventSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;

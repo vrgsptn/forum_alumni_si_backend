@@ -1,4 +1,9 @@
-import { AnnouncementCategory, Prisma, type User } from "@prisma/client";
+import {
+  AnnouncementCategory,
+  CommentTargetType,
+  Prisma,
+  type User,
+} from "@prisma/client";
 import { prisma } from "../../config/db";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
@@ -6,6 +11,7 @@ import {
   authorSummarySelect,
   serializeAnnouncement,
 } from "../../utils/serializers";
+import { getCommentCountsMap } from "../comments/comments.service";
 import type {
   CreateAnnouncementInput,
   ListAnnouncementsQueryInput,
@@ -75,9 +81,18 @@ export async function listAnnouncements(query: ListAnnouncementsQueryInput) {
   ]);
 
   const totalPages = Math.max(1, Math.ceil(total / query.limit));
+  const countsMap = await getCommentCountsMap(
+    CommentTargetType.ANNOUNCEMENT,
+    items.map((a) => a.id)
+  );
 
   return {
-    items: items.map(serializeAnnouncement),
+    items: items.map((a) =>
+      serializeAnnouncement({
+        ...a,
+        commentCount: countsMap.get(a.id) ?? 0,
+      })
+    ),
     meta: {
       page: query.page,
       limit: query.limit,
@@ -85,6 +100,32 @@ export async function listAnnouncements(query: ListAnnouncementsQueryInput) {
       totalPages,
     },
   };
+}
+
+export async function getAnnouncementById(announcementId: string) {
+  const announcement = await prisma.announcement.findUnique({
+    where: { id: announcementId },
+    include: {
+      author: { select: authorSummarySelect },
+    },
+  });
+
+  if (!announcement) {
+    throw new AppError(
+      404,
+      "ANNOUNCEMENT_NOT_FOUND",
+      "Pengumuman tidak ditemukan."
+    );
+  }
+
+  const commentCount = await prisma.contentComment.count({
+    where: {
+      targetType: CommentTargetType.ANNOUNCEMENT,
+      targetId: announcement.id,
+    },
+  });
+
+  return serializeAnnouncement({ ...announcement, commentCount });
 }
 
 export async function createAnnouncement(

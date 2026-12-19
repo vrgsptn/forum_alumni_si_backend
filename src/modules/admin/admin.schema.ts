@@ -276,6 +276,9 @@ export const moderateJobSchema = z.object({
   moderationNote: nullableText(500),
 });
 
+export const moderationContentQuerySchema = moderationJobsQuerySchema;
+export const moderateContentSchema = moderateJobSchema;
+
 export const adminReportsQuerySchema = z.object({
   status: emptyToUndefined(z.nativeEnum(ReportStatus)),
   targetType: emptyToUndefined(z.nativeEnum(ReportTargetType)),
@@ -357,6 +360,10 @@ export type AdminChangeRequestsQueryInput = z.infer<
 export type ReviewChangeRequestInput = z.infer<typeof reviewChangeRequestSchema>;
 export type ModerationJobsQueryInput = z.infer<typeof moderationJobsQuerySchema>;
 export type ModerateJobInput = z.infer<typeof moderateJobSchema>;
+export type ModerationContentQueryInput = z.infer<
+  typeof moderationContentQuerySchema
+>;
+export type ModerateContentInput = z.infer<typeof moderateContentSchema>;
 export type AdminReportsQueryInput = z.infer<typeof adminReportsQuerySchema>;
 export type ReviewReportInput = z.infer<typeof reviewReportSchema>;
 export type AuditLogsQueryInput = z.infer<typeof auditLogsQuerySchema>;

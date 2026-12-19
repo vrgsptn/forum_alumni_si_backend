@@ -1,6 +1,7 @@
-import { Prisma, type User } from "@prisma/client";
+import { ModerationStatus, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
 import type { AppPermission } from "../../config/permissions";
+import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { AppError } from "../../utils/response";
 import {
   authorSummarySelect,
@@ -10,7 +11,9 @@ import {
 import type {
   CreateReplyInput,
   CreateThreadInput,
+  ListRepliesQueryInput,
   ListThreadsQueryInput,
+  UpdateReplyInput,
   UpdateThreadInput,
 } from "./threads.schema";
 
@@ -40,11 +43,56 @@ function buildThreadInclude(currentUserId?: string) {
   } satisfies Prisma.ThreadInclude;
 }
 
+function buildReplyInclude(currentUserId?: string) {
+  return {
+    author: { select: authorSummarySelect },
+    _count: {
+      select: {
+        likes: true,
+        children: true,
+      },
+    },
+    ...(currentUserId
+      ? {
+          likes: {
+            where: { userId: currentUserId },
+            select: { userId: true },
+          },
+        }
+      : {}),
+  } satisfies Prisma.ThreadReplyInclude;
+}
+
+async function assertThreadReadable(
+  threadId: string,
+  userId: string | undefined,
+  actorPermissions?: ReadonlySet<AppPermission>
+) {
+  const thread = await prisma.thread.findUnique({
+    where: { id: threadId },
+    select: {
+      id: true,
+      authorId: true,
+      title: true,
+      moderationStatus: true,
+    },
+  });
+  if (
+    !thread ||
+    (thread.moderationStatus !== ModerationStatus.APPROVED &&
+      thread.authorId !== userId &&
+      !actorPermissions?.has("content.manage"))
+  ) {
+    throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
+  }
+  return thread;
+}
+
 export async function listThreads(
   query: ListThreadsQueryInput,
   currentUserId?: string
 ) {
-  if (query.bookmarked && !currentUserId) {
+  if ((query.bookmarked || query.mine) && !currentUserId) {
     return {
       items: [],
       meta: {
@@ -56,7 +104,10 @@ export async function listThreads(
     };
   }
 
-  const andFilters: Prisma.ThreadWhereInput[] = [];
+  const andFilters: Prisma.ThreadWhereInput[] =
+    query.mine && currentUserId
+      ? [{ authorId: currentUserId }]
+      : [{ moderationStatus: ModerationStatus.APPROVED }];
 
   if (query.category) {
     const cat = query.category.trim();
@@ -127,28 +178,46 @@ export async function listThreads(
   };
 }
 
-export async function getThreadById(threadId: string, currentUserId?: string) {
+export async function getThreadById(
+  threadId: string,
+  currentUserId?: string,
+  actorPermissions?: ReadonlySet<AppPermission>
+) {
   const thread = await prisma.thread.findUnique({
     where: { id: threadId },
     include: {
       ...buildThreadInclude(currentUserId),
       replies: {
+        where: { parentId: null },
         include: {
-          author: { select: authorSummarySelect },
+          ...buildReplyInclude(currentUserId),
+          children: {
+            include: buildReplyInclude(currentUserId),
+            orderBy: { createdAt: "asc" },
+          },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ isPinned: "desc" }, { createdAt: "asc" }],
       },
     },
   });
 
-  if (!thread) {
+  if (
+    !thread ||
+    (thread.moderationStatus !== ModerationStatus.APPROVED &&
+      thread.authorId !== currentUserId &&
+      !actorPermissions?.has("content.manage"))
+  ) {
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
   return serializeThread(thread, currentUserId);
 }
 
-export async function createThread(userId: string, input: CreateThreadInput) {
+export async function createThread(
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
+  input: CreateThreadInput
+) {
   const category = await prisma.category.findUnique({
     where: { id: input.categoryId },
   });
@@ -156,17 +225,39 @@ export async function createThread(userId: string, input: CreateThreadInput) {
     throw new AppError(404, "CATEGORY_NOT_FOUND", "Kategori diskusi tidak ditemukan.");
   }
 
-  const created = await prisma.thread.create({
-    data: {
-      authorId: userId,
-      categoryId: input.categoryId,
-      title: input.title,
-      body: input.body,
-    },
-    include: buildThreadInclude(userId),
+  const autoApproved = actorPermissions.has("content.manage");
+  const moderationStatus = autoApproved
+    ? ModerationStatus.APPROVED
+    : ModerationStatus.PENDING;
+
+  const created = await prisma.$transaction(async (tx) => {
+    const thread = await tx.thread.create({
+      data: {
+        authorId: user.id,
+        categoryId: input.categoryId,
+        title: input.title,
+        body: input.body,
+        moderationStatus,
+      },
+      include: buildThreadInclude(user.id),
+    });
+
+    if (!autoApproved) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Utas diskusi baru menunggu moderasi",
+          detail: `${user.fullName} membuat utas '${thread.title}' yang menunggu persetujuan.`,
+          linkUrl: "/admin/requests?tab=threads",
+        },
+        tx
+      );
+    }
+
+    return thread;
   });
 
-  return serializeThread(created, userId);
+  return serializeThread(created, user.id);
 }
 
 export async function updateThread(
@@ -250,17 +341,61 @@ export async function deleteThread(
   });
 }
 
+export async function listThreadReplies(
+  threadId: string,
+  query: ListRepliesQueryInput,
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
+  await assertThreadReadable(threadId, user.id, actorPermissions);
+
+  const orderBy: Prisma.ThreadReplyOrderByWithRelationInput[] =
+    query.sort === "popular"
+      ? [{ isPinned: "desc" }, { likes: { _count: "desc" } }, { createdAt: "desc" }]
+      : [{ isPinned: "desc" }, { createdAt: "desc" }];
+
+  const [totalCount, topLevel] = await Promise.all([
+    prisma.threadReply.count({ where: { threadId } }),
+    prisma.threadReply.findMany({
+      where: { threadId, parentId: null },
+      include: {
+        ...buildReplyInclude(user.id),
+        children: {
+          include: buildReplyInclude(user.id),
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy,
+    }),
+  ]);
+
+  return {
+    items: topLevel.map((r) => serializeThreadReply(r, user.id)),
+    totalCount,
+  };
+}
+
 export async function createThreadReply(
   threadId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: CreateReplyInput
 ) {
-  const thread = await prisma.thread.findUnique({
-    where: { id: threadId },
-    select: { id: true, authorId: true, title: true },
-  });
-  if (!thread) {
-    throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
+  const thread = await assertThreadReadable(threadId, user.id, actorPermissions);
+
+  let effectiveParentId: string | null = null;
+  let parentAuthorId: string | null = null;
+
+  if (input.parentId) {
+    const parent = await prisma.threadReply.findUnique({
+      where: { id: input.parentId },
+      select: { id: true, threadId: true, parentId: true, authorId: true },
+    });
+    if (!parent || parent.threadId !== threadId) {
+      throw new AppError(404, "REPLY_NOT_FOUND", "Balasan induk tidak ditemukan.");
+    }
+    effectiveParentId = parent.parentId ?? parent.id;
+    parentAuthorId = parent.authorId;
   }
 
   const reply = await prisma.$transaction(async (tx) => {
@@ -268,14 +403,27 @@ export async function createThreadReply(
       data: {
         threadId,
         authorId: user.id,
+        parentId: effectiveParentId,
         content: input.content,
       },
-      include: {
-        author: { select: authorSummarySelect },
-      },
+      include: buildReplyInclude(user.id),
     });
 
-    if (thread.authorId !== user.id) {
+    const notifiedIds = new Set<string>();
+
+    if (parentAuthorId && parentAuthorId !== user.id) {
+      notifiedIds.add(parentAuthorId);
+      await tx.notification.create({
+        data: {
+          userId: parentAuthorId,
+          title: "Balasan baru di komentar Anda",
+          detail: `${user.fullName} membalas komentar Anda di '${thread.title}'.`,
+          linkUrl: `/threads/${thread.id}`,
+        },
+      });
+    }
+
+    if (thread.authorId !== user.id && !notifiedIds.has(thread.authorId)) {
       await tx.notification.create({
         data: {
           userId: thread.authorId,
@@ -289,7 +437,100 @@ export async function createThreadReply(
     return createdReply;
   });
 
-  return serializeThreadReply(reply);
+  return serializeThreadReply(reply, user.id);
+}
+
+export async function updateThreadReply(
+  threadId: string,
+  replyId: string,
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
+  input: UpdateReplyInput
+) {
+  const reply = await prisma.threadReply.findUnique({
+    where: { id: replyId },
+  });
+  if (!reply || reply.threadId !== threadId) {
+    throw new AppError(404, "REPLY_NOT_FOUND", "Balasan diskusi tidak ditemukan.");
+  }
+
+  if (input.content !== undefined && reply.authorId !== user.id) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda hanya dapat mengedit balasan milik Anda sendiri."
+    );
+  }
+
+  if (input.isPinned !== undefined) {
+    if (!actorPermissions.has("content.manage")) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Hanya moderator konten yang dapat menyematkan balasan."
+      );
+    }
+    if (reply.parentId !== null) {
+      throw new AppError(
+        400,
+        "CANNOT_PIN_REPLY",
+        "Hanya komentar utama yang dapat disematkan."
+      );
+    }
+  }
+
+  const updated = await prisma.threadReply.update({
+    where: { id: replyId },
+    data: {
+      ...(input.content !== undefined ? { content: input.content } : {}),
+      ...(input.isPinned !== undefined ? { isPinned: input.isPinned } : {}),
+    },
+    include: buildReplyInclude(user.id),
+  });
+
+  return serializeThreadReply(updated, user.id);
+}
+
+export async function toggleThreadReplyLike(
+  threadId: string,
+  replyId: string,
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
+  await assertThreadReadable(threadId, user.id, actorPermissions);
+
+  const reply = await prisma.threadReply.findUnique({
+    where: { id: replyId },
+    select: { id: true, threadId: true },
+  });
+  if (!reply || reply.threadId !== threadId) {
+    throw new AppError(404, "REPLY_NOT_FOUND", "Balasan diskusi tidak ditemukan.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.threadReplyLike.findUnique({
+      where: {
+        replyId_userId: { replyId, userId: user.id },
+      },
+    });
+
+    let liked = false;
+    if (existing) {
+      await tx.threadReplyLike.delete({ where: { id: existing.id } });
+      liked = false;
+    } else {
+      await tx.threadReplyLike.create({
+        data: { replyId, userId: user.id },
+      });
+      liked = true;
+    }
+
+    const likeCount = await tx.threadReplyLike.count({
+      where: { replyId },
+    });
+
+    return { replyId, liked, likeCount };
+  });
 }
 
 export async function deleteThreadReply(
@@ -318,14 +559,12 @@ export async function deleteThreadReply(
   });
 }
 
-export async function toggleThreadSupport(threadId: string, userId: string) {
-  const thread = await prisma.thread.findUnique({
-    where: { id: threadId },
-    select: { id: true },
-  });
-  if (!thread) {
-    throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
-  }
+export async function toggleThreadSupport(
+  threadId: string,
+  userId: string,
+  actorPermissions?: ReadonlySet<AppPermission>
+) {
+  await assertThreadReadable(threadId, userId, actorPermissions);
 
   return prisma.$transaction(async (tx) => {
     const existing = await tx.threadSupport.findUnique({
@@ -355,14 +594,12 @@ export async function toggleThreadSupport(threadId: string, userId: string) {
   });
 }
 
-export async function toggleThreadBookmark(threadId: string, userId: string) {
-  const thread = await prisma.thread.findUnique({
-    where: { id: threadId },
-    select: { id: true },
-  });
-  if (!thread) {
-    throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
-  }
+export async function toggleThreadBookmark(
+  threadId: string,
+  userId: string,
+  actorPermissions?: ReadonlySet<AppPermission>
+) {
+  await assertThreadReadable(threadId, userId, actorPermissions);
 
   return prisma.$transaction(async (tx) => {
     const existing = await tx.threadBookmark.findUnique({

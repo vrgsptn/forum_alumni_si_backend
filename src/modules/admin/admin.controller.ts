@@ -8,9 +8,13 @@ import {
   getRegistrationDetail,
   listAdminChangeRequests,
   listAdminReports,
+  listModerationEvents,
   listModerationJobs,
+  listModerationThreads,
   listRegistrations,
+  moderateEvent,
   moderateJobPosting,
+  moderateThread,
   reviewChangeRequest,
   reviewUserReport,
   updateRegistrationInternalNote,
@@ -452,6 +456,70 @@ export async function moderateJobController(req: Request, res: Response) {
   return sendSuccess(res, 200, {
     data: updated,
     message: `Status moderasi lowongan diperbarui menjadi ${parsed.moderationStatus}.`,
+  });
+}
+
+export async function listModerationThreadsController(
+  req: Request,
+  res: Response
+) {
+  const query = moderationJobsQuerySchema.parse(req.query);
+  const result = await listModerationThreads(query);
+
+  return sendSuccess(res, 200, {
+    data: {
+      items: result.items,
+      meta: result.meta,
+    },
+    meta: result.meta,
+  });
+}
+
+export async function moderateThreadController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  const parsed = moderateJobSchema.parse(req.body);
+  const updated = await moderateThread(
+    id,
+    req.user!,
+    parsed,
+    req.ip ?? null
+  );
+
+  return sendSuccess(res, 200, {
+    data: updated,
+    message: `Status moderasi utas diperbarui menjadi ${parsed.moderationStatus}.`,
+  });
+}
+
+export async function listModerationEventsController(
+  req: Request,
+  res: Response
+) {
+  const query = moderationJobsQuerySchema.parse(req.query);
+  const result = await listModerationEvents(query);
+
+  return sendSuccess(res, 200, {
+    data: {
+      items: result.items,
+      meta: result.meta,
+    },
+    meta: result.meta,
+  });
+}
+
+export async function moderateEventController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  const parsed = moderateJobSchema.parse(req.body);
+  const updated = await moderateEvent(
+    id,
+    req.user!,
+    parsed,
+    req.ip ?? null
+  );
+
+  return sendSuccess(res, 200, {
+    data: updated,
+    message: `Status moderasi kegiatan diperbarui menjadi ${parsed.moderationStatus}.`,
   });
 }
 

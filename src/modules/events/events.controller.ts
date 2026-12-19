@@ -1,20 +1,35 @@
 import type { Request, Response } from "express";
 import { sendSuccess } from "../../utils/response";
 import { getParamId } from "../../utils/serializers";
-import { createEventSchema, updateEventSchema } from "./events.schema";
+import {
+  createEventSchema,
+  listEventsQuerySchema,
+  updateEventSchema,
+} from "./events.schema";
 import {
   createEvent,
   deleteEvent,
+  getEventById,
   listEvents,
   toggleEventRsvp,
   updateEvent,
 } from "./events.service";
 
 export async function listEventsController(req: Request, res: Response) {
-  const events = await listEvents(req.user?.id);
+  const query = listEventsQuerySchema.parse(req.query);
+  const events = await listEvents(query, req.user?.id);
 
   return sendSuccess(res, 200, {
     data: events,
+  });
+}
+
+export async function getEventByIdController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  const event = await getEventById(id, req.user!.id, req.permissions!);
+
+  return sendSuccess(res, 200, {
+    data: event,
   });
 }
 
@@ -29,7 +44,10 @@ export async function createEventController(req: Request, res: Response) {
 
   return sendSuccess(res, 201, {
     data: event,
-    message: "Kegiatan berhasil dipublikasikan.",
+    message:
+      event.moderationStatus === "PENDING"
+        ? "Kegiatan dikirim dan menunggu persetujuan admin."
+        : "Kegiatan berhasil dipublikasikan.",
   });
 }
 
@@ -62,7 +80,7 @@ export async function deleteEventController(req: Request, res: Response) {
 
 export async function toggleEventRsvpController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
-  const result = await toggleEventRsvp(id, req.user!.id);
+  const result = await toggleEventRsvp(id, req.user!.id, req.permissions);
 
   return sendSuccess(res, 200, {
     data: result,

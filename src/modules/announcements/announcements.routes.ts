@@ -7,6 +7,7 @@ import {
 import {
   createAnnouncementController,
   deleteAnnouncementController,
+  getAnnouncementByIdController,
   listAnnouncementsController,
   updateAnnouncementController,
 } from "./announcements.controller";
@@ -18,6 +19,12 @@ announcementsRouter.get(
   requireAuth,
   requireVerifiedMember,
   listAnnouncementsController
+);
+announcementsRouter.get(
+  "/:id",
+  requireAuth,
+  requireVerifiedMember,
+  getAnnouncementByIdController
 );
 announcementsRouter.post(
   "/",

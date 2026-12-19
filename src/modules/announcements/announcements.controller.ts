@@ -9,6 +9,7 @@ import {
 import {
   createAnnouncement,
   deleteAnnouncement,
+  getAnnouncementById,
   listAnnouncements,
   updateAnnouncement,
 } from "./announcements.service";
@@ -23,6 +24,15 @@ export async function listAnnouncementsController(req: Request, res: Response) {
       meta: result.meta,
     },
     meta: result.meta,
+  });
+}
+
+export async function getAnnouncementByIdController(req: Request, res: Response) {
+  const id = getParamId(req.params.id);
+  const announcement = await getAnnouncementById(id);
+
+  return sendSuccess(res, 200, {
+    data: announcement,
   });
 }
 

@@ -1,10 +1,21 @@
-import { Prisma, type User } from "@prisma/client";
+import {
+  CommentTargetType,
+  ModerationStatus,
+  Prisma,
+  type User,
+} from "@prisma/client";
 import { prisma } from "../../config/db";
 import type { AppPermission } from "../../config/permissions";
+import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeEvent } from "../../utils/serializers";
-import type { CreateEventInput, UpdateEventInput } from "./events.schema";
+import { getCommentCountsMap } from "../comments/comments.service";
+import type {
+  CreateEventInput,
+  ListEventsQueryInput,
+  UpdateEventInput,
+} from "./events.schema";
 
 function buildEventInclude(currentUserId?: string) {
   return {
@@ -25,13 +36,65 @@ function buildEventInclude(currentUserId?: string) {
   } satisfies Prisma.EventInclude;
 }
 
-export async function listEvents(currentUserId?: string) {
+export async function listEvents(
+  query: ListEventsQueryInput,
+  currentUserId?: string
+) {
+  if (query.mine && !currentUserId) {
+    return [];
+  }
+
+  const where: Prisma.EventWhereInput =
+    query.mine && currentUserId
+      ? { creatorId: currentUserId }
+      : { moderationStatus: ModerationStatus.APPROVED };
+
   const events = await prisma.event.findMany({
+    where,
     include: buildEventInclude(currentUserId),
     orderBy: { eventDate: "asc" },
   });
 
-  return events.map((ev) => serializeEvent(ev, currentUserId));
+  const countsMap = await getCommentCountsMap(
+    CommentTargetType.EVENT,
+    events.map((ev) => ev.id)
+  );
+
+  return events.map((ev) =>
+    serializeEvent(
+      { ...ev, commentCount: countsMap.get(ev.id) ?? 0 },
+      currentUserId
+    )
+  );
+}
+
+export async function getEventById(
+  eventId: string,
+  userId: string,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
+  const ev = await prisma.event.findUnique({
+    where: { id: eventId },
+    include: buildEventInclude(userId),
+  });
+
+  if (
+    !ev ||
+    (ev.moderationStatus !== ModerationStatus.APPROVED &&
+      ev.creatorId !== userId &&
+      !actorPermissions.has("content.manage"))
+  ) {
+    throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
+  }
+
+  const commentCount = await prisma.contentComment.count({
+    where: {
+      targetType: CommentTargetType.EVENT,
+      targetId: ev.id,
+    },
+  });
+
+  return serializeEvent({ ...ev, commentCount }, userId);
 }
 
 export async function createEvent(
@@ -40,30 +103,55 @@ export async function createEvent(
   input: CreateEventInput,
   ipAddress: string | null = null
 ) {
-  const created = await prisma.event.create({
-    data: {
-      creatorId: user.id,
-      title: input.title,
-      description: input.description,
-      format: input.format,
-      location: input.location,
-      eventDate: input.eventDate,
-    },
-    include: buildEventInclude(user.id),
+  const autoApproved = actorPermissions.has("content.manage");
+  const moderationStatus = autoApproved
+    ? ModerationStatus.APPROVED
+    : ModerationStatus.PENDING;
+
+  const created = await prisma.$transaction(async (tx) => {
+    const ev = await tx.event.create({
+      data: {
+        creatorId: user.id,
+        title: input.title,
+        description: input.description,
+        format: input.format,
+        location: input.location,
+        eventDate: input.eventDate,
+        moderationStatus,
+      },
+      include: buildEventInclude(user.id),
+    });
+
+    if (!autoApproved) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Kegiatan baru menunggu moderasi",
+          detail: `${user.fullName} mengajukan agenda '${ev.title}'.`,
+          linkUrl: "/admin/requests?tab=events",
+        },
+        tx
+      );
+    }
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "EVENT_CREATED",
+          targetType: "EVENT",
+          targetId: ev.id,
+          summary: `Admin membuat acara '${ev.title}'.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+
+    return ev;
   });
 
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "EVENT_CREATED",
-      targetType: "EVENT",
-      targetId: created.id,
-      summary: `Admin membuat acara '${created.title}'.`,
-      ipAddress,
-    });
-  }
-
-  return serializeEvent(created, user.id);
+  return serializeEvent({ ...created, commentCount: 0 }, user.id);
 }
 
 export async function updateEvent(
@@ -157,12 +245,21 @@ export async function deleteEvent(
   }
 }
 
-export async function toggleEventRsvp(eventId: string, userId: string) {
+export async function toggleEventRsvp(
+  eventId: string,
+  userId: string,
+  actorPermissions?: ReadonlySet<AppPermission>
+) {
   const existingEvent = await prisma.event.findUnique({
     where: { id: eventId },
-    select: { id: true },
+    select: { id: true, creatorId: true, moderationStatus: true },
   });
-  if (!existingEvent) {
+  if (
+    !existingEvent ||
+    (existingEvent.moderationStatus !== ModerationStatus.APPROVED &&
+      existingEvent.creatorId !== userId &&
+      !actorPermissions?.has("content.manage"))
+  ) {
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 

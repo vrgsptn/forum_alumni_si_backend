@@ -25,11 +25,15 @@ import {
   listAdminUsersController,
   listAuditLogsController,
   listChangeRequestsController,
+  listModerationEventsController,
   listModerationJobsController,
+  listModerationThreadsController,
   listRegistrationsController,
   listRegistryController,
   listReportsController,
+  moderateEventController,
   moderateJobController,
+  moderateThreadController,
   resetRolePermissionsController,
   reviewChangeRequestController,
   reviewReportController,
@@ -191,7 +195,7 @@ adminRouter.post(
   reviewChangeRequestController
 );
 
-// Job moderation & event participants
+// Content moderation & event participants
 adminRouter.get(
   "/moderation/jobs",
   requirePermission("content.manage"),
@@ -201,6 +205,26 @@ adminRouter.post(
   "/moderation/jobs/:id",
   requirePermission("content.manage"),
   moderateJobController
+);
+adminRouter.get(
+  "/moderation/threads",
+  requirePermission("content.manage"),
+  listModerationThreadsController
+);
+adminRouter.post(
+  "/moderation/threads/:id",
+  requirePermission("content.manage"),
+  moderateThreadController
+);
+adminRouter.get(
+  "/moderation/events",
+  requirePermission("content.manage"),
+  listModerationEventsController
+);
+adminRouter.post(
+  "/moderation/events/:id",
+  requirePermission("content.manage"),
+  moderateEventController
 );
 adminRouter.get("/events/:id/participants", getEventParticipantsController);
 

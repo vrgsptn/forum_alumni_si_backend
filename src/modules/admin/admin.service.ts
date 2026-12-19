@@ -228,6 +228,8 @@ export async function getAdminOverview(period: PeriodQueryInput["period"]) {
     pendingChangeRequests,
     openReports,
     pendingJobs,
+    pendingThreads,
+    pendingEvents,
     trendRows,
     actionQueueUsers,
     recentAudits,
@@ -294,6 +296,12 @@ export async function getAdminOverview(period: PeriodQueryInput["period"]) {
     prisma.jobPosting.count({
       where: { moderationStatus: ModerationStatus.PENDING },
     }),
+    prisma.thread.count({
+      where: { moderationStatus: ModerationStatus.PENDING },
+    }),
+    prisma.event.count({
+      where: { moderationStatus: ModerationStatus.PENDING },
+    }),
     prisma.user.findMany({
       where: { role: Role.ALUMNI, createdAt: { gte: startDate } },
       select: { createdAt: true },
@@ -352,6 +360,8 @@ export async function getAdminOverview(period: PeriodQueryInput["period"]) {
       changeRequests: pendingChangeRequests,
       openReports,
       pendingJobs,
+      pendingThreads,
+      pendingEvents,
     },
     registrationTrend,
     actionQueue,

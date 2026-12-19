@@ -7,6 +7,7 @@ import {
 import {
   createEventController,
   deleteEventController,
+  getEventByIdController,
   listEventsController,
   toggleEventRsvpController,
   updateEventController,
@@ -17,6 +18,7 @@ export const eventsRouter = Router();
 eventsRouter.use(requireAuth, requireVerifiedMember);
 
 eventsRouter.get("/", listEventsController);
+eventsRouter.get("/:id", getEventByIdController);
 eventsRouter.post(
   "/",
   requireAnyPermission("events.create", "content.manage"),

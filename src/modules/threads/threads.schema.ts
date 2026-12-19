@@ -13,8 +13,21 @@ export const listThreadsQuerySchema = z.object({
       const lower = val.trim().toLowerCase();
       return lower === "true" || lower === "1";
     }),
+  mine: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((val) => {
+      if (typeof val === "boolean") return val;
+      if (!val) return false;
+      const lower = val.trim().toLowerCase();
+      return lower === "true" || lower === "1";
+    }),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const listRepliesQuerySchema = z.object({
+  sort: z.enum(["popular", "latest"]).default("popular"),
 });
 
 export const createThreadSchema = z.object({
@@ -61,11 +74,34 @@ export const createReplySchema = z.object({
   content: z
     .string()
     .trim()
-    .min(2, "Balasan minimal 2 karakter.")
+    .min(1, "Balasan tidak boleh kosong.")
     .max(5000, "Balasan maksimal 5.000 karakter."),
+  parentId: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .transform((val) => (val && val.length > 0 ? val : null)),
 });
 
+export const updateReplySchema = z
+  .object({
+    content: z
+      .string()
+      .trim()
+      .min(1, "Balasan tidak boleh kosong.")
+      .max(5000, "Balasan maksimal 5.000 karakter.")
+      .optional(),
+    isPinned: z.boolean().optional(),
+  })
+  .refine(
+    (data) => data.content !== undefined || data.isPinned !== undefined,
+    { message: "Minimal satu field harus diperbarui." }
+  );
+
 export type ListThreadsQueryInput = z.infer<typeof listThreadsQuerySchema>;
+export type ListRepliesQueryInput = z.infer<typeof listRepliesQuerySchema>;
 export type CreateThreadInput = z.infer<typeof createThreadSchema>;
 export type UpdateThreadInput = z.infer<typeof updateThreadSchema>;
 export type CreateReplyInput = z.infer<typeof createReplySchema>;
+export type UpdateReplyInput = z.infer<typeof updateReplySchema>;

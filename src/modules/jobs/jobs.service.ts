@@ -1,9 +1,16 @@
-import { ModerationStatus, Prisma, type User } from "@prisma/client";
+import {
+  CommentTargetType,
+  ModerationStatus,
+  Prisma,
+  type User,
+} from "@prisma/client";
 import { prisma } from "../../config/db";
 import type { AppPermission } from "../../config/permissions";
+import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeJobPosting } from "../../utils/serializers";
+import { getCommentCountsMap } from "../comments/comments.service";
 import type {
   CreateJobInput,
   ListJobsQueryInput,
@@ -70,9 +77,18 @@ export async function listJobs(
   ]);
 
   const totalPages = Math.max(1, Math.ceil(total / query.limit));
+  const countsMap = await getCommentCountsMap(
+    CommentTargetType.JOB,
+    jobs.map((j) => j.id)
+  );
 
   return {
-    items: jobs.map(serializeJobPosting),
+    items: jobs.map((j) =>
+      serializeJobPosting({
+        ...j,
+        commentCount: countsMap.get(j.id) ?? 0,
+      })
+    ),
     meta: {
       page: query.page,
       limit: query.limit,
@@ -82,46 +98,96 @@ export async function listJobs(
   };
 }
 
+export async function getJobById(
+  jobId: string,
+  userId: string,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
+  const job = await prisma.jobPosting.findUnique({
+    where: { id: jobId },
+    include: {
+      referrer: { select: authorSummarySelect },
+    },
+  });
+
+  if (
+    !job ||
+    (job.moderationStatus !== ModerationStatus.APPROVED &&
+      job.referrerId !== userId &&
+      !actorPermissions.has("content.manage"))
+  ) {
+    throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
+  }
+
+  const commentCount = await prisma.contentComment.count({
+    where: {
+      targetType: CommentTargetType.JOB,
+      targetId: job.id,
+    },
+  });
+
+  return serializeJobPosting({ ...job, commentCount });
+}
+
 export async function createJob(
   user: User,
   actorPermissions: ReadonlySet<AppPermission>,
   input: CreateJobInput,
   ipAddress: string | null = null
 ) {
-  const autoApproved = actorPermissions.has("content.manage") || user.isVerified;
+  const autoApproved = actorPermissions.has("content.manage");
   const moderationStatus = autoApproved
     ? ModerationStatus.APPROVED
     : ModerationStatus.PENDING;
 
-  const created = await prisma.jobPosting.create({
-    data: {
-      referrerId: user.id,
-      roleTitle: input.roleTitle,
-      company: input.company,
-      workMode: input.workMode,
-      location: input.location,
-      description: input.description,
-      applicationUrl: input.applicationUrl ?? null,
-      moderationStatus,
-      isActive: true,
-    },
-    include: {
-      referrer: { select: authorSummarySelect },
-    },
+  const created = await prisma.$transaction(async (tx) => {
+    const job = await tx.jobPosting.create({
+      data: {
+        referrerId: user.id,
+        roleTitle: input.roleTitle,
+        company: input.company,
+        workMode: input.workMode,
+        location: input.location,
+        description: input.description,
+        applicationUrl: input.applicationUrl ?? null,
+        moderationStatus,
+        isActive: true,
+      },
+      include: {
+        referrer: { select: authorSummarySelect },
+      },
+    });
+
+    if (!autoApproved) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Lowongan baru menunggu moderasi",
+          detail: `${user.fullName} mengirim lowongan '${job.roleTitle}' di ${job.company}.`,
+          linkUrl: "/admin/requests?tab=jobs",
+        },
+        tx
+      );
+    }
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "JOB_CREATED",
+          targetType: "JOB",
+          targetId: job.id,
+          summary: `Admin membuat lowongan '${job.roleTitle}' di ${job.company}.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+
+    return job;
   });
 
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "JOB_CREATED",
-      targetType: "JOB",
-      targetId: created.id,
-      summary: `Admin membuat lowongan '${created.roleTitle}' di ${created.company}.`,
-      ipAddress,
-    });
-  }
-
-  return serializeJobPosting(created);
+  return serializeJobPosting({ ...created, commentCount: 0 });
 }
 
 export async function updateJob(

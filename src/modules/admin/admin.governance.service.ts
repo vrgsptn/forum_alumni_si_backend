@@ -25,6 +25,7 @@ import {
   serializeJobPosting,
   serializeProfileChangeRequest,
   serializeRegistrationHistory,
+  serializeThread,
   serializeUserReport,
 } from "../../utils/serializers";
 import { sanitizeAdminUser } from "../../utils/userSerializer";
@@ -640,7 +641,7 @@ export async function moderateJobPosting(
         detail: input.moderationNote
           ? `Lowongan '${existing.roleTitle}' di ${existing.company} berstatus ${nextStatus}: ${input.moderationNote}`
           : `Lowongan '${existing.roleTitle}' di ${existing.company} berstatus ${nextStatus}.`,
-        linkUrl: "/lowongan",
+        linkUrl: `/lowongan/${jobId}`,
       },
     });
 
@@ -664,6 +665,228 @@ export async function moderateJobPosting(
   });
 
   return serializeJobPosting(updated);
+}
+
+export async function listModerationThreads(query: ModerationJobsQueryInput) {
+  const andFilters: Prisma.ThreadWhereInput[] = [];
+  if (query.moderationStatus) {
+    andFilters.push({ moderationStatus: query.moderationStatus });
+  }
+  if (query.search && query.search.trim().length > 0) {
+    const q = query.search.trim();
+    andFilters.push({
+      OR: [
+        { title: { contains: q, mode: "insensitive" } },
+        { body: { contains: q, mode: "insensitive" } },
+        { author: { fullName: { contains: q, mode: "insensitive" } } },
+      ],
+    });
+  }
+
+  const where: Prisma.ThreadWhereInput =
+    andFilters.length > 0 ? { AND: andFilters } : {};
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, items] = await Promise.all([
+    prisma.thread.count({ where }),
+    prisma.thread.findMany({
+      where,
+      include: {
+        author: { select: authorSummarySelect },
+        category: true,
+        _count: {
+          select: { replies: true, supports: true, bookmarks: true },
+        },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  return {
+    items: items.map((t) => serializeThread(t)),
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
+}
+
+export async function moderateThread(
+  threadId: string,
+  actor: User,
+  input: ModerateJobInput,
+  ipAddress: string | null = null
+) {
+  const existing = await prisma.thread.findUnique({
+    where: { id: threadId },
+  });
+  if (!existing) {
+    throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
+  }
+
+  const nextStatus = input.moderationStatus as ModerationStatus;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.thread.update({
+      where: { id: threadId },
+      data: {
+        moderationStatus: nextStatus,
+        moderationNote: input.moderationNote ?? null,
+        moderatedById: actor.id,
+        moderatedAt: new Date(),
+      },
+      include: {
+        author: { select: authorSummarySelect },
+        category: true,
+        _count: {
+          select: { replies: true, supports: true, bookmarks: true },
+        },
+      },
+    });
+
+    await tx.notification.create({
+      data: {
+        userId: existing.authorId,
+        title: `Moderasi Diskusi: ${nextStatus}`,
+        detail: input.moderationNote
+          ? `Utas '${existing.title}' berstatus ${nextStatus}: ${input.moderationNote}`
+          : `Utas '${existing.title}' berstatus ${nextStatus}.`,
+        linkUrl: `/threads/${threadId}`,
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "THREAD_MODERATED",
+        targetType: "THREAD",
+        targetId: threadId,
+        summary: `Utas '${existing.title}' dimoderasi menjadi ${nextStatus}.`,
+        metadata: {
+          moderationStatus: nextStatus,
+          moderationNote: input.moderationNote ?? null,
+        },
+        ipAddress,
+      },
+      tx
+    );
+
+    return saved;
+  });
+
+  return serializeThread(updated);
+}
+
+export async function listModerationEvents(query: ModerationJobsQueryInput) {
+  const andFilters: Prisma.EventWhereInput[] = [];
+  if (query.moderationStatus) {
+    andFilters.push({ moderationStatus: query.moderationStatus });
+  }
+  if (query.search && query.search.trim().length > 0) {
+    const q = query.search.trim();
+    andFilters.push({
+      OR: [
+        { title: { contains: q, mode: "insensitive" } },
+        { description: { contains: q, mode: "insensitive" } },
+        { location: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  const where: Prisma.EventWhereInput =
+    andFilters.length > 0 ? { AND: andFilters } : {};
+  const skip = (query.page - 1) * query.limit;
+
+  const [total, items] = await Promise.all([
+    prisma.event.count({ where }),
+    prisma.event.findMany({
+      where,
+      include: {
+        creator: { select: authorSummarySelect },
+        _count: { select: { rsvps: true } },
+      },
+      orderBy: [{ createdAt: "desc" }],
+      skip,
+      take: query.limit,
+    }),
+  ]);
+
+  return {
+    items: items.map((ev) => serializeEvent(ev)),
+    meta: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
+}
+
+export async function moderateEvent(
+  eventId: string,
+  actor: User,
+  input: ModerateJobInput,
+  ipAddress: string | null = null
+) {
+  const existing = await prisma.event.findUnique({
+    where: { id: eventId },
+  });
+  if (!existing) {
+    throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
+  }
+
+  const nextStatus = input.moderationStatus as ModerationStatus;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.event.update({
+      where: { id: eventId },
+      data: {
+        moderationStatus: nextStatus,
+        moderationNote: input.moderationNote ?? null,
+        moderatedById: actor.id,
+        moderatedAt: new Date(),
+      },
+      include: {
+        creator: { select: authorSummarySelect },
+        _count: { select: { rsvps: true } },
+      },
+    });
+
+    await tx.notification.create({
+      data: {
+        userId: existing.creatorId,
+        title: `Moderasi Kegiatan: ${nextStatus}`,
+        detail: input.moderationNote
+          ? `Kegiatan '${existing.title}' berstatus ${nextStatus}: ${input.moderationNote}`
+          : `Kegiatan '${existing.title}' berstatus ${nextStatus}.`,
+        linkUrl: `/kegiatan/${eventId}`,
+      },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "EVENT_MODERATED",
+        targetType: "EVENT",
+        targetId: eventId,
+        summary: `Kegiatan '${existing.title}' dimoderasi menjadi ${nextStatus}.`,
+        metadata: {
+          moderationStatus: nextStatus,
+          moderationNote: input.moderationNote ?? null,
+        },
+        ipAddress,
+      },
+      tx
+    );
+
+    return saved;
+  });
+
+  return serializeEvent(updated);
 }
 
 export async function getEventParticipants(eventId: string, currentUserId?: string) {
