@@ -12,6 +12,7 @@ import {
   ReportStatus,
   ReportTargetType,
   Role,
+  SocialLinkPlatform,
   VerificationStatus,
 } from "@prisma/client";
 import { DEFAULT_ROLE_PERMISSIONS_MAP } from "../src/config/permissions";
@@ -203,6 +204,7 @@ async function main() {
       academicStatus: AcademicStatus.ALUMNI,
       role: Role.SUPER_ADMIN,
       roleTitle: "Koordinator Alumni & Kemahasiswaan SI",
+      headline: "Koordinator Program Studi Sistem Informasi · Tata Kelola & Akreditasi | Universitas Widyatama",
       company: "Universitas Widyatama",
       bio: "Akun Super Admin resmi Program Studi Sistem Informasi Universitas Widyatama.",
       city: "Bandung",
@@ -295,6 +297,7 @@ async function main() {
       academicStatus: AcademicStatus.ALUMNI,
       role: Role.ALUMNI,
       roleTitle: "Product Systems Analyst",
+      headline: "Product Systems Analyst at Amartha | Ex-ERP Intern | SI Widyatama '19 · Fintech & API Integration",
       company: "Amartha",
       bio: "Alumni SI Angkatan 2019. Fokus pada sistem integrasi fintech mikro, analisis proses bisnis, dan mentoring mahasiswa tingkat akhir.",
       linkedinUrl: "https://linkedin.com/in/raka-pradipta",
@@ -319,6 +322,7 @@ async function main() {
       academicStatus: AcademicStatus.ALUMNI,
       role: Role.ALUMNI,
       roleTitle: "Principal Product Manager",
+      headline: "Principal Product Manager at Bank Jago | Digital Banking & Product Analytics | SI Widyatama '16",
       company: "Bank Jago",
       bio: "Alumni SI Angkatan 2016. Memimpin pengembangan produk perbankan digital dan aktif berbagi peluang magang serta referral.",
       linkedinUrl: "https://linkedin.com/in/nadira-kusuma",
@@ -342,6 +346,7 @@ async function main() {
       academicStatus: AcademicStatus.STUDENT,
       role: Role.ALUMNI,
       roleTitle: "Mahasiswa Aktif SI",
+      headline: "Mahasiswa Sistem Informasi '22 | Web Engineering, Arsitektur Sistem & COBIT 2019",
       company: "Universitas Widyatama",
       bio: "Mahasiswa SI Angkatan 2022 yang sedang mendalami arsitektur aplikasi web modern dan persiapan topik skripsi.",
       city: "Bandung",
@@ -364,6 +369,7 @@ async function main() {
       academicStatus: AcademicStatus.STUDENT,
       role: Role.ALUMNI,
       roleTitle: "Mahasiswa Aktif SI",
+      headline: "Mahasiswa Sistem Informasi '22 | Web Engineering, Arsitektur Sistem & COBIT 2019",
       company: "Universitas Widyatama",
       bio: "Mahasiswa SI Angkatan 2023. Menunggu peninjauan dokumen KTM oleh admin prodi.",
       city: "Bandung",
@@ -488,6 +494,7 @@ async function main() {
         academicStatus: u.academicStatus,
         role: u.role,
         roleTitle: u.roleTitle,
+        headline: "headline" in u ? u.headline : null,
         company: u.company,
         concentration: u.concentration,
         bio: u.bio,
@@ -519,6 +526,352 @@ async function main() {
   const tiara = usersByEmail["tiara.permatasari@widyatama.ac.id"];
   const fajar = usersByEmail["fajar.ramadhan@widyatama.ac.id"];
   const citra = usersByEmail["citra.lestari@widyatama.ac.id"];
+
+  // 3b. Seed social links (idempotent per userId + label)
+  const socialLinksSeed: Array<{
+    user: { id: string; fullName: string };
+    platform: SocialLinkPlatform;
+    label: string;
+    url: string;
+    displayOrder: number;
+  }> = [
+    {
+      user: raka,
+      platform: SocialLinkPlatform.LINKEDIN,
+      label: "LinkedIn – Raka Pradipta",
+      url: "https://linkedin.com/in/raka-pradipta",
+      displayOrder: 1,
+    },
+    {
+      user: raka,
+      platform: SocialLinkPlatform.PORTFOLIO,
+      label: "Portofolio Pribadi",
+      url: "https://raka-pradipta.dev",
+      displayOrder: 2,
+    },
+    {
+      user: raka,
+      platform: SocialLinkPlatform.INSTAGRAM,
+      label: "Instagram",
+      url: "https://instagram.com/raka.pradipta",
+      displayOrder: 3,
+    },
+    {
+      user: raka,
+      platform: SocialLinkPlatform.GITHUB,
+      label: "GitHub",
+      url: "https://github.com/rakapradipta",
+      displayOrder: 4,
+    },
+    {
+      user: nadira,
+      platform: SocialLinkPlatform.LINKEDIN,
+      label: "LinkedIn – Nadira Kusuma",
+      url: "https://linkedin.com/in/nadira-kusuma",
+      displayOrder: 1,
+    },
+    {
+      user: nadira,
+      platform: SocialLinkPlatform.WEBSITE,
+      label: "Catatan Produk Nadira",
+      url: "https://nadira-kusuma.dev",
+      displayOrder: 2,
+    },
+    {
+      user: nadira,
+      platform: SocialLinkPlatform.INSTAGRAM,
+      label: "Instagram",
+      url: "https://instagram.com/nadirakusuma",
+      displayOrder: 3,
+    },
+    {
+      user: dhamdani,
+      platform: SocialLinkPlatform.GITHUB,
+      label: "GitHub",
+      url: "https://github.com/dhamdani-putra",
+      displayOrder: 1,
+    },
+    {
+      user: dhamdani,
+      platform: SocialLinkPlatform.WEBSITE,
+      label: "Blog Skripsi",
+      url: "https://dhamdani-putra.dev/skripsi",
+      displayOrder: 2,
+    },
+  ];
+
+  for (const sl of socialLinksSeed) {
+    const existing = await prisma.userSocialLink.findFirst({
+      where: {
+        userId: sl.user.id,
+        url: sl.url,
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      await prisma.userSocialLink.create({
+        data: {
+          userId: sl.user.id,
+          platform: sl.platform,
+          label: sl.label,
+          url: sl.url,
+          displayOrder: sl.displayOrder,
+        },
+      });
+    }
+  }
+
+  // 3c. Seed certificates (idempotent per userId + name + issuer)
+  const certificatesSeed = [
+    {
+      user: raka,
+      name: "AWS Certified Cloud Practitioner",
+      issuer: "Amazon Web Services (AWS)",
+      issueDate: new Date("2024-03-15T00:00:00Z"),
+      expiryDate: new Date("2027-03-15T00:00:00Z"),
+      credentialId: "AWS-CCP-2024-0891",
+      credentialUrl: "https://www.credly.com/badges/raka-aws-ccp",
+      description: "Pemahaman fundamental layanan cloud AWS, keamanan, arsitektur, dan model biaya untuk sistem fintech.",
+      displayOrder: 1,
+    },
+    {
+      user: raka,
+      name: "Sertifikasi Kompetensi Junior System Analyst",
+      issuer: "BNSP (Badan Nasional Sertifikasi Profesi)",
+      issueDate: new Date("2023-07-20T00:00:00Z"),
+      expiryDate: new Date("2026-07-20T00:00:00Z"),
+      credentialId: "BNSP-SI-62109-2023",
+      credentialUrl: "https://bnsp.go.id/verifikasi/BNSP-SI-62109-2023",
+      description: "Uji kompetensi nasional analisis kebutuhan sistem informasi, pemodelan UML/ERD, dan dokumentasi spesifikasi.",
+      displayOrder: 2,
+    },
+    {
+      user: nadira,
+      name: "Professional Scrum Product Owner I (PSPO I)",
+      issuer: "Scrum.org",
+      issueDate: new Date("2022-11-10T00:00:00Z"),
+      expiryDate: null,
+      credentialId: "SCRUM-PSPO-774312",
+      credentialUrl: "https://www.scrum.org/certificates/774312",
+      description: "Penguasaan manajemen backlog produk, prioritas nilai bisnis, dan kepemimpinan agile lintas squad.",
+      displayOrder: 1,
+    },
+    {
+      user: nadira,
+      name: "Google Data Analytics Professional Certificate",
+      issuer: "Google / Coursera",
+      issueDate: new Date("2021-08-05T00:00:00Z"),
+      expiryDate: null,
+      credentialId: "GOOGLE-DA-2021-5521",
+      credentialUrl: "https://coursera.org/verify/professional-cert/nadira-gda",
+      description: "Analisis data end-to-end menggunakan SQL, spreadsheet, R, dan visualisasi Tableau untuk keputusan produk.",
+      displayOrder: 2,
+    },
+    {
+      user: dhamdani,
+      name: "Belajar Dasar Pemrograman Web & Backend Pemula",
+      issuer: "Dicoding Indonesia",
+      issueDate: new Date("2024-09-01T00:00:00Z"),
+      expiryDate: new Date("2027-09-01T00:00:00Z"),
+      credentialId: "DICODING-BE-99124",
+      credentialUrl: "https://www.dicoding.com/certificates/DICODING-BE-99124",
+      description: "Membangun RESTful API terstruktur dengan Node.js dan praktik dasar pengujian aplikasi web.",
+      displayOrder: 1,
+    },
+    {
+      user: admin,
+      name: "COBIT 2019 Foundation Certificate",
+      issuer: "ISACA",
+      issueDate: new Date("2023-02-12T00:00:00Z"),
+      expiryDate: null,
+      credentialId: "ISACA-COBIT-2023-1102",
+      credentialUrl: "https://www.isaca.org/credentialing/cobit",
+      description: "Kerangka tata kelola dan manajemen teknologi informasi enterprise untuk institusi pendidikan dan industri.",
+      displayOrder: 1,
+    },
+  ];
+
+  for (const cert of certificatesSeed) {
+    const existing = await prisma.userCertificate.findFirst({
+      where: {
+        userId: cert.user.id,
+        name: cert.name,
+        issuer: cert.issuer,
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      await prisma.userCertificate.create({
+        data: {
+          userId: cert.user.id,
+          name: cert.name,
+          issuer: cert.issuer,
+          issueDate: cert.issueDate,
+          expiryDate: cert.expiryDate,
+          credentialId: cert.credentialId,
+          credentialUrl: cert.credentialUrl,
+          description: cert.description,
+          displayOrder: cert.displayOrder,
+        },
+      });
+    }
+  }
+
+  // 3d. Seed work experiences (idempotent per userId + title + company)
+  const experiencesSeed = [
+    {
+      user: raka,
+      title: "Product Systems Analyst",
+      company: "Amartha Mikro Fintek",
+      employmentType: "Full-time",
+      location: "Jakarta Selatan (Hybrid)",
+      startDate: new Date("2023-09-01T00:00:00Z"),
+      endDate: null,
+      isCurrent: true,
+      description:
+        "Merancang spesifikasi teknis API integrasi mitra perbankan, menyusun BRD/FSD, dan memimpin sesi UAT untuk layanan pembiayaan mikro.",
+      displayOrder: 1,
+    },
+    {
+      user: raka,
+      title: "ERP Business Analyst Intern",
+      company: "PT Telkom Indonesia (Persero) Tbk",
+      employmentType: "Magang",
+      location: "Bandung",
+      startDate: new Date("2022-07-01T00:00:00Z"),
+      endDate: new Date("2023-01-31T00:00:00Z"),
+      isCurrent: false,
+      description:
+        "Membantu pemetaan proses bisnis As-Is/To-Be serta dokumentasi pengujian modul keuangan dan pengadaan.",
+      displayOrder: 2,
+    },
+    {
+      user: nadira,
+      title: "Principal Product Manager",
+      company: "Bank Jago",
+      employmentType: "Full-time",
+      location: "Jakarta Pusat (Hybrid)",
+      startDate: new Date("2022-04-01T00:00:00Z"),
+      endDate: null,
+      isCurrent: true,
+      description:
+        "Memimpin strategi produk ekosistem tabungan digital dan kolaborasi lintas tim engineering, design, risk, dan data.",
+      displayOrder: 1,
+    },
+    {
+      user: nadira,
+      title: "Associate Product Manager",
+      company: "Tokopedia",
+      employmentType: "Full-time",
+      location: "Jakarta Selatan",
+      startDate: new Date("2020-08-01T00:00:00Z"),
+      endDate: new Date("2022-03-31T00:00:00Z"),
+      isCurrent: false,
+      description:
+        "Mengelola fitur analitik seller dan optimasi alur onboarding merchant UMKM menggunakan eksperimen A/B dan SQL.",
+      displayOrder: 2,
+    },
+    {
+      user: dhamdani,
+      title: "Asisten Laboratorium Basis Data",
+      company: "Program Studi Sistem Informasi Universitas Widyatama",
+      employmentType: "Part-time",
+      location: "Bandung",
+      startDate: new Date("2024-02-01T00:00:00Z"),
+      endDate: null,
+      isCurrent: true,
+      description:
+        "Mendampingi praktikum perancangan ERD, normalisasi, dan query PostgreSQL bagi mahasiswa angkatan 2023.",
+      displayOrder: 1,
+    },
+  ];
+
+  for (const exp of experiencesSeed) {
+    const existing = await prisma.userExperience.findFirst({
+      where: {
+        userId: exp.user.id,
+        title: exp.title,
+        company: exp.company,
+      },
+      select: { id: true },
+    });
+    if (!existing) {
+      await prisma.userExperience.create({
+        data: {
+          userId: exp.user.id,
+          title: exp.title,
+          company: exp.company,
+          employmentType: exp.employmentType,
+          location: exp.location,
+          startDate: exp.startDate,
+          endDate: exp.endDate,
+          isCurrent: exp.isCurrent,
+          description: exp.description,
+          displayOrder: exp.displayOrder,
+        },
+      });
+    }
+  }
+
+  // 3e. Seed skills (idempotent by @@unique([userId, name]))
+  const skillsSeed: Array<{ user: { id: string; fullName: string }; names: string[] }> = [
+    {
+      user: raka,
+      names: [
+        "Systems Analysis",
+        "SQL & PostgreSQL",
+        "REST API Design",
+        "BPMN & UML",
+        "ERP (SAP/Odoo)",
+        "Agile/Scrum",
+        "AWS Cloud",
+      ],
+    },
+    {
+      user: nadira,
+      names: [
+        "Product Management",
+        "Product Analytics",
+        "SQL",
+        "User Research",
+        "Scrum & OKR",
+        "A/B Testing",
+        "Fintech",
+      ],
+    },
+    {
+      user: dhamdani,
+      names: [
+        "TypeScript",
+        "Node.js",
+        "PostgreSQL",
+        "COBIT 2019",
+        "React/Next.js",
+        "Git",
+      ],
+    },
+    {
+      user: admin,
+      names: [
+        "IT Governance",
+        "COBIT 2019",
+        "Enterprise Architecture",
+        "Tracer Study Analytics",
+      ],
+    },
+  ];
+
+  for (const entry of skillsSeed) {
+    const rows = entry.names.map((name, idx) => ({
+      userId: entry.user.id,
+      name,
+      displayOrder: idx + 1,
+    }));
+    await prisma.userSkill.createMany({
+      data: rows,
+      skipDuplicates: true,
+    });
+  }
 
   // 4. Seed 6 Initial Threads + Replies (idempotent check by count)
   const existingThreadsCount = await prisma.thread.count();
