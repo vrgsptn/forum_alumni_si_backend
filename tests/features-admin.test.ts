@@ -49,10 +49,43 @@ describe("Feature Modules & Admin Integration Tests", () => {
         .catch(() => undefined);
     }
     if (createdAnnouncementIds.length > 0) {
+      await prisma.contentComment
+        .deleteMany({
+          where: {
+            targetType: "ANNOUNCEMENT",
+            targetId: { in: createdAnnouncementIds },
+          },
+        })
+        .catch(() => undefined);
       await prisma.announcement
         .deleteMany({ where: { id: { in: createdAnnouncementIds } } })
         .catch(() => undefined);
     }
+    if (createdJobIds.length > 0) {
+      await prisma.contentComment
+        .deleteMany({
+          where: { targetType: "JOB", targetId: { in: createdJobIds } },
+        })
+        .catch(() => undefined);
+    }
+    if (createdEventIds.length > 0) {
+      await prisma.contentComment
+        .deleteMany({
+          where: { targetType: "EVENT", targetId: { in: createdEventIds } },
+        })
+        .catch(() => undefined);
+    }
+    await prisma.auditLog
+      .deleteMany({
+        where: {
+          OR: [
+            { targetId: { in: [...createdThreadIds, ...createdEventIds, ...createdJobIds, ...createdAnnouncementIds] } },
+            { summary: { contains: "24990000" } },
+            { summary: { contains: "feat." } },
+          ],
+        },
+      })
+      .catch(() => undefined);
     await prisma.academicRegistry
       .deleteMany({
         where: {
@@ -195,7 +228,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(badPost.status).toBe(400);
     expect(badPost.body.error.code).toBe("VALIDATION_ERROR");
 
-    // Create thread
+    // Create thread -> starts PENDING for non-moderator, visible in ?mine=true, hidden from public
     const createRes = await verifiedAgent.post("/api/threads").send({
       title: "Diskusi Integrasi Arsitektur Backend Forum Alumni",
       categoryId: firstCat.id,
@@ -204,11 +237,36 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(createRes.status).toBe(201);
     const threadId = createRes.body.data.id as string;
     createdThreadIds.push(threadId);
+    expect(createRes.body.data.moderationStatus).toBe("PENDING");
     expect(createRes.body.data.author.fullName).toBe("Test Alumni Verified");
     expect(createRes.body.data.author.initials).toBe("TV");
     expect(JSON.stringify(createRes.body)).not.toContain("passwordHash");
 
-    // Filter by category slug & search
+    // Hidden from public feed & other user detail while PENDING
+    const publicBeforeApprove = await verified2Agent.get(
+      `/api/threads?category=${firstCat.slug}&search=Integrasi&sort=latest`
+    );
+    expect(publicBeforeApprove.status).toBe(200);
+    expect(
+      publicBeforeApprove.body.data.items.some((t: { id: string }) => t.id === threadId)
+    ).toBe(false);
+    expect((await verified2Agent.get(`/api/threads/${threadId}`)).status).toBe(404);
+
+    // Visible in ?mine=true & owner detail
+    const mineBeforeApprove = await verifiedAgent.get("/api/threads?mine=true");
+    expect(mineBeforeApprove.status).toBe(200);
+    expect(
+      mineBeforeApprove.body.data.items.some((t: { id: string }) => t.id === threadId)
+    ).toBe(true);
+
+    // Admin approves thread via /api/admin/moderation/threads/:id
+    const modThreadApprove = await adminAgent
+      .post(`/api/admin/moderation/threads/${threadId}`)
+      .send({ moderationStatus: "APPROVED", moderationNote: "Layak tayang." });
+    expect(modThreadApprove.status).toBe(200);
+    expect(modThreadApprove.body.data.moderationStatus).toBe("APPROVED");
+
+    // Filter by category slug & search now includes approved thread
     const listRes = await verifiedAgent.get(
       `/api/threads?category=${firstCat.slug}&search=Integrasi&sort=latest`
     );
@@ -324,7 +382,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     });
     expect(forbidCreate.status).toBe(403);
 
-    // Verified user creates event
+    // Verified user creates event -> starts PENDING, hidden from others until approved
     const createRes = await verifiedAgent.post("/api/events").send({
       title: "Workshop Automated Testing Backend",
       description: "Belajar menulis integration test dengan Vitest dan Supertest.",
@@ -335,6 +393,24 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(createRes.status).toBe(201);
     const eventId = createRes.body.data.id as string;
     createdEventIds.push(eventId);
+    expect(createRes.body.data.moderationStatus).toBe("PENDING");
+
+    // Hidden from public GET /api/events and other user GET /api/events/:id
+    expect((await verified2Agent.get(`/api/events/${eventId}`)).status).toBe(404);
+    const mineEvents = await verifiedAgent.get("/api/events?mine=true");
+    expect(mineEvents.status).toBe(200);
+    expect(mineEvents.body.data.some((e: { id: string }) => e.id === eventId)).toBe(true);
+
+    // Admin approves event via /api/admin/moderation/events/:id
+    const modEventApprove = await adminAgent
+      .post(`/api/admin/moderation/events/${eventId}`)
+      .send({ moderationStatus: "APPROVED" });
+    expect(modEventApprove.status).toBe(200);
+
+    // Detail endpoint GET /api/events/:id now works
+    const eventDetail = await verified2Agent.get(`/api/events/${eventId}`);
+    expect(eventDetail.status).toBe(200);
+    expect(eventDetail.body.data.commentCount).toBe(0);
 
     // RSVP toggle
     const rsvp1 = await verified2Agent.post(`/api/events/${eventId}/rsvp`);
@@ -363,7 +439,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
   });
 
   it("Jobs and Announcements CRUD enforce RBAC and filters", async () => {
-    // Create job
+    // Create job -> starts PENDING, hidden until approved, visible in ?mine=true
     const jobRes = await verifiedAgent.post("/api/jobs").send({
       roleTitle: "Backend Integration Engineer",
       company: "PT Inovasi Digital",
@@ -375,6 +451,20 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(jobRes.status).toBe(201);
     const jobId = jobRes.body.data.id as string;
     createdJobIds.push(jobId);
+    expect(jobRes.body.data.moderationStatus).toBe("PENDING");
+
+    expect((await verified2Agent.get(`/api/jobs/${jobId}`)).status).toBe(404);
+    const mineJobs = await verifiedAgent.get("/api/jobs?mine=true");
+    expect(mineJobs.body.data.items.some((j: { id: string }) => j.id === jobId)).toBe(true);
+
+    const modJobApprove = await adminAgent
+      .post(`/api/admin/moderation/jobs/${jobId}`)
+      .send({ moderationStatus: "APPROVED" });
+    expect(modJobApprove.status).toBe(200);
+
+    const jobDetail = await verified2Agent.get(`/api/jobs/${jobId}`);
+    expect(jobDetail.status).toBe(200);
+    expect(jobDetail.body.data.commentCount).toBe(0);
 
     const listJobs = await verifiedAgent.get("/api/jobs?workMode=Remote&limit=5");
     expect(listJobs.status).toBe(200);
@@ -583,5 +673,253 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(sheet.getRow(1).getCell(2).value).toBe("Nama Lengkap");
     expect(sheet.getRow(1).font?.bold).toBe(true);
     expect(sheet.rowCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it("Supports detail endpoints, thread/event moderation queues, nested YouTube-style comments/replies, likes, edit, pin & delete cascade", async () => {
+    const catsRes = await verifiedAgent.get("/api/categories");
+    const firstCat = catsRes.body.data[0];
+
+    // 1. Create PENDING thread & event -> verify admin overview counts & moderation queues + REJECTED flow
+    const pendingThreadRes = await verifiedAgent.post("/api/threads").send({
+      title: "Utas Pending Untuk Moderasi Admin Detail",
+      categoryId: firstCat.id,
+      body: "Konten utas yang dibuat oleh anggota terverifikasi untuk menguji antrean moderasi dan komentar bersarang.",
+    });
+    expect(pendingThreadRes.status).toBe(201);
+    const threadId = pendingThreadRes.body.data.id as string;
+    createdThreadIds.push(threadId);
+    expect(pendingThreadRes.body.data.moderationStatus).toBe("PENDING");
+
+    const pendingEventRes = await verifiedAgent.post("/api/events").send({
+      title: "Kegiatan Pending Moderasi Test",
+      description: "Agenda alumni untuk pengujian moderasi kegiatan dan komentar.",
+      format: "Daring",
+      location: "Google Meet",
+      eventDate: "2026-12-20T15:00:00+07:00",
+    });
+    expect(pendingEventRes.status).toBe(201);
+    const eventId = pendingEventRes.body.data.id as string;
+    createdEventIds.push(eventId);
+    expect(pendingEventRes.body.data.moderationStatus).toBe("PENDING");
+
+    const overviewRes = await adminAgent.get("/api/admin/overview?period=30d");
+    expect(overviewRes.status).toBe(200);
+    expect(overviewRes.body.data.pendingCounts.pendingThreads).toBeGreaterThanOrEqual(1);
+    expect(overviewRes.body.data.pendingCounts.pendingEvents).toBeGreaterThanOrEqual(1);
+
+    const modThreadsQueue = await adminAgent.get(
+      "/api/admin/moderation/threads?moderationStatus=PENDING"
+    );
+    expect(modThreadsQueue.status).toBe(200);
+    expect(
+      modThreadsQueue.body.data.items.some((t: { id: string }) => t.id === threadId)
+    ).toBe(true);
+
+    const modEventsQueue = await adminAgent.get(
+      "/api/admin/moderation/events?moderationStatus=PENDING"
+    );
+    expect(modEventsQueue.status).toBe(200);
+    expect(
+      modEventsQueue.body.data.items.some((e: { id: string }) => e.id === eventId)
+    ).toBe(true);
+
+    // Reject event first, verify hidden from public, then approve thread & event
+    const rejectEvent = await adminAgent
+      .post(`/api/admin/moderation/events/${eventId}`)
+      .send({ moderationStatus: "REJECTED", moderationNote: "Jadwal bentrok." });
+    expect(rejectEvent.status).toBe(200);
+    expect(rejectEvent.body.data.moderationStatus).toBe("REJECTED");
+    expect((await verified2Agent.get(`/api/events/${eventId}`)).status).toBe(404);
+
+    await adminAgent
+      .post(`/api/admin/moderation/threads/${threadId}`)
+      .send({ moderationStatus: "APPROVED" });
+    await adminAgent
+      .post(`/api/admin/moderation/events/${eventId}`)
+      .send({ moderationStatus: "APPROVED" });
+
+    // 2. Thread nested replies (1-level flattening), likes toggle, popular sort, edit (isEdited), pin & cascade delete
+    const r1 = await verifiedAgent
+      .post(`/api/threads/${threadId}/replies`)
+      .send({ content: "Komentar utama pertama (kurang populer)" });
+    expect(r1.status).toBe(201);
+    const r1Id = r1.body.data.id as string;
+
+    const r2 = await verified2Agent
+      .post(`/api/threads/${threadId}/replies`)
+      .send({ content: "Komentar utama kedua (lebih populer)" });
+    expect(r2.status).toBe(201);
+    const r2Id = r2.body.data.id as string;
+
+    // Nested reply under r1 -> child1
+    const child1 = await verified2Agent
+      .post(`/api/threads/${threadId}/replies`)
+      .send({ content: "Balasan anak tingkat 1", parentId: r1Id });
+    expect(child1.status).toBe(201);
+    expect(child1.body.data.parentId).toBe(r1Id);
+    const child1Id = child1.body.data.id as string;
+
+    // Replying to child1 flattens parentId to r1Id!
+    const child2 = await verifiedAgent
+      .post(`/api/threads/${threadId}/replies`)
+      .send({ content: "Balasan ke anak diratakan ke induk", parentId: child1Id });
+    expect(child2.status).toBe(201);
+    expect(child2.body.data.parentId).toBe(r1Id);
+
+    // Like r2 so it sorts first under sort=popular
+    const likeR2 = await verifiedAgent.post(
+      `/api/threads/${threadId}/replies/${r2Id}/like`
+    );
+    expect(likeR2.status).toBe(200);
+    expect(likeR2.body.data).toEqual({ replyId: r2Id, liked: true, likeCount: 1 });
+
+    const popularReplies = await verifiedAgent.get(
+      `/api/threads/${threadId}/replies?sort=popular`
+    );
+    expect(popularReplies.status).toBe(200);
+    expect(popularReplies.body.data.totalCount).toBe(4);
+    expect(popularReplies.body.data.items[0].id).toBe(r2Id);
+
+    // Admin pins r1 -> r1 now sorts first even under popular!
+    expect(
+      (
+        await verifiedAgent
+          .patch(`/api/threads/${threadId}/replies/${r1Id}`)
+          .send({ isPinned: true })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await adminAgent
+          .patch(`/api/threads/${threadId}/replies/${child1Id}`)
+          .send({ isPinned: true })
+      ).status
+    ).toBe(400);
+
+    const pinR1 = await adminAgent
+      .patch(`/api/threads/${threadId}/replies/${r1Id}`)
+      .send({ isPinned: true });
+    expect(pinR1.status).toBe(200);
+    expect(pinR1.body.data.isPinned).toBe(true);
+
+    const pinnedFirst = await verifiedAgent.get(
+      `/api/threads/${threadId}/replies?sort=popular`
+    );
+    expect(pinnedFirst.body.data.items[0].id).toBe(r1Id);
+    expect(pinnedFirst.body.data.items[0].replies.length).toBe(2);
+
+    // Edit r2 after > 1s or verify PATCH content updates & enforces owner RBAC
+    expect(
+      (
+        await verifiedAgent
+          .patch(`/api/threads/${threadId}/replies/${r2Id}`)
+          .send({ content: "Bajak komentar orang" })
+      ).status
+    ).toBe(403);
+    const editR2 = await verified2Agent
+      .patch(`/api/threads/${threadId}/replies/${r2Id}`)
+      .send({ content: "Komentar utama kedua (diedit)" });
+    expect(editR2.status).toBe(200);
+    expect(editR2.body.data.content).toBe("Komentar utama kedua (diedit)");
+
+    // Delete r1 cascades child1 & child2 -> totalCount becomes 1
+    expect(
+      (await verifiedAgent.delete(`/api/threads/${threadId}/replies/${r1Id}`)).status
+    ).toBe(200);
+    const afterCascade = await verifiedAgent.get(
+      `/api/threads/${threadId}/replies?sort=latest`
+    );
+    expect(afterCascade.body.data.totalCount).toBe(1);
+
+    // 3. Announcement detail + Unified /api/comments on ANNOUNCEMENT & EVENT (nested + likes + edit + pin + delete + commentCount)
+    const annRes = await adminAgent.post("/api/announcements").send({
+      title: "Pengumuman Detail & Komentar Test",
+      category: "Umum",
+      body: "Pengumuman resmi untuk menguji detail dan komentar bergaya YouTube.",
+    });
+    expect(annRes.status).toBe(201);
+    const annId = annRes.body.data.id as string;
+    createdAnnouncementIds.push(annId);
+
+    const annDetail0 = await verifiedAgent.get(`/api/announcements/${annId}`);
+    expect(annDetail0.status).toBe(200);
+    expect(annDetail0.body.data.commentCount).toBe(0);
+
+    const c1 = await verifiedAgent.post("/api/comments").send({
+      targetType: "ANNOUNCEMENT",
+      targetId: annId,
+      content: "Komentar pertama pada pengumuman",
+    });
+    expect(c1.status).toBe(201);
+    const c1Id = c1.body.data.id as string;
+
+    const c2 = await verified2Agent.post("/api/comments").send({
+      targetType: "ANNOUNCEMENT",
+      targetId: annId,
+      content: "Komentar kedua pada pengumuman",
+    });
+    expect(c2.status).toBe(201);
+    const c2Id = c2.body.data.id as string;
+
+    const cReply = await verified2Agent.post("/api/comments").send({
+      targetType: "ANNOUNCEMENT",
+      targetId: annId,
+      content: "Balasan di bawah c1",
+      parentId: c1Id,
+    });
+    expect(cReply.status).toBe(201);
+    const cReplyId = cReply.body.data.id as string;
+
+    // 2nd level reply flattens to c1Id
+    const cReply2 = await verifiedAgent.post("/api/comments").send({
+      targetType: "ANNOUNCEMENT",
+      targetId: annId,
+      content: "Balasan tingkat 2 diratakan ke c1",
+      parentId: cReplyId,
+    });
+    expect(cReply2.status).toBe(201);
+    expect(cReply2.body.data.parentId).toBe(c1Id);
+
+    // Like c2 -> sorts first under popular
+    const likeC2 = await verifiedAgent.post(`/api/comments/${c2Id}/like`);
+    expect(likeC2.status).toBe(200);
+    expect(likeC2.body.data).toEqual({ commentId: c2Id, liked: true, likeCount: 1 });
+
+    const annComments = await verifiedAgent.get(
+      `/api/comments?targetType=ANNOUNCEMENT&targetId=${annId}&sort=popular`
+    );
+    expect(annComments.status).toBe(200);
+    expect(annComments.body.data.totalCount).toBe(4);
+    expect(annComments.body.data.items[0].id).toBe(c2Id);
+
+    // Detail endpoint reflects commentCount=4
+    const annDetail4 = await verifiedAgent.get(`/api/announcements/${annId}`);
+    expect(annDetail4.body.data.commentCount).toBe(4);
+
+    // Pin c1, edit c2, delete c1 cascade
+    await adminAgent.patch(`/api/comments/${c1Id}`).send({ isPinned: true });
+    await verified2Agent
+      .patch(`/api/comments/${c2Id}`)
+      .send({ content: "Komentar kedua (diedit)" });
+
+    // Non-author cannot delete c2
+    expect((await verifiedAgent.delete(`/api/comments/${c2Id}`)).status).toBe(403);
+
+    // Delete c1 cascades its 2 nested replies
+    expect((await verifiedAgent.delete(`/api/comments/${c1Id}`)).status).toBe(200);
+    const annCommentsAfter = await verifiedAgent.get(
+      `/api/comments?targetType=ANNOUNCEMENT&targetId=${annId}&sort=latest`
+    );
+    expect(annCommentsAfter.body.data.totalCount).toBe(1);
+
+    // Event comment also increments event commentCount
+    const evComment = await verified2Agent.post("/api/comments").send({
+      targetType: "EVENT",
+      targetId: eventId,
+      content: "Saya siap hadir di acara ini!",
+    });
+    expect(evComment.status).toBe(201);
+    const evDetail = await verifiedAgent.get(`/api/events/${eventId}`);
+    expect(evDetail.body.data.commentCount).toBe(1);
   });
 });
