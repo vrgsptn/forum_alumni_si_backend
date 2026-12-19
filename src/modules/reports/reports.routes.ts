@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../../middleware/auth";
+import { requireAuth, requireVerifiedMember } from "../../middleware/auth";
 import {
   createUserReportController,
   listMyReportsController,
@@ -7,7 +7,7 @@ import {
 
 export const reportsRouter = Router();
 
-reportsRouter.use(requireAuth);
+reportsRouter.use(requireAuth, requireVerifiedMember);
 
 reportsRouter.post("/", createUserReportController);
 reportsRouter.get("/me", listMyReportsController);

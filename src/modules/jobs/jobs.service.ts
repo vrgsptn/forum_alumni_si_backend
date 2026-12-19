@@ -1,6 +1,6 @@
 import { ModerationStatus, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
-import { hasPermission, isAdminRole } from "../../config/permissions";
+import type { AppPermission } from "../../config/permissions";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeJobPosting } from "../../utils/serializers";
@@ -82,8 +82,13 @@ export async function listJobs(
   };
 }
 
-export async function createJob(user: User, input: CreateJobInput) {
-  const autoApproved = isAdminRole(user.role) || user.isVerified;
+export async function createJob(
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
+  input: CreateJobInput,
+  ipAddress: string | null = null
+) {
+  const autoApproved = actorPermissions.has("content.manage") || user.isVerified;
   const moderationStatus = autoApproved
     ? ModerationStatus.APPROVED
     : ModerationStatus.PENDING;
@@ -105,13 +110,14 @@ export async function createJob(user: User, input: CreateJobInput) {
     },
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "JOB_CREATED",
       targetType: "JOB",
       targetId: created.id,
       summary: `Admin membuat lowongan '${created.roleTitle}' di ${created.company}.`,
+      ipAddress,
     });
   }
 
@@ -121,6 +127,7 @@ export async function createJob(user: User, input: CreateJobInput) {
 export async function updateJob(
   jobId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateJobInput,
   ipAddress: string | null = null
 ) {
@@ -131,7 +138,10 @@ export async function updateJob(
     throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
   }
 
-  if (existing.referrerId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (
+    existing.referrerId !== user.id &&
+    !actorPermissions.has("content.manage")
+  ) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -157,7 +167,7 @@ export async function updateJob(
     },
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "JOB_UPDATED",
@@ -174,6 +184,7 @@ export async function updateJob(
 export async function deleteJob(
   jobId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   ipAddress: string | null = null
 ) {
   const existing = await prisma.jobPosting.findUnique({
@@ -183,7 +194,10 @@ export async function deleteJob(
     throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
   }
 
-  if (existing.referrerId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (
+    existing.referrerId !== user.id &&
+    !actorPermissions.has("content.manage")
+  ) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -195,7 +209,7 @@ export async function deleteJob(
     where: { id: jobId },
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "JOB_DELETED",

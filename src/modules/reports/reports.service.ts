@@ -1,4 +1,4 @@
-import { Role, type User } from "@prisma/client";
+import { type User } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
@@ -28,12 +28,7 @@ export async function createUserReport(
 
     await notifyActiveAdmins(
       {
-        roles: [
-          Role.ADMIN,
-          Role.SUPER_ADMIN,
-          Role.ADMIN_OPERATOR,
-          Role.ADMIN_VERIFIKATOR,
-        ],
+        permission: "reports.manage",
         title: "Masukan atau laporan baru",
         detail: `${user.fullName} mengirim laporan: "${input.subject}".`,
         linkUrl: "/admin/feedback",

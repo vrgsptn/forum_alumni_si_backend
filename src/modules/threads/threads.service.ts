@@ -1,6 +1,6 @@
 import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
-import { hasPermission } from "../../config/permissions";
+import type { AppPermission } from "../../config/permissions";
 import { AppError } from "../../utils/response";
 import {
   authorSummarySelect,
@@ -172,6 +172,7 @@ export async function createThread(userId: string, input: CreateThreadInput) {
 export async function updateThread(
   threadId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateThreadInput
 ) {
   const existing = await prisma.thread.findUnique({
@@ -181,7 +182,7 @@ export async function updateThread(
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
-  const canManageContent = hasPermission(user.role, "content.manage");
+  const canManageContent = actorPermissions.has("content.manage");
 
   if (existing.authorId !== user.id && !canManageContent) {
     throw new AppError(
@@ -224,7 +225,11 @@ export async function updateThread(
   return serializeThread(updated, user.id);
 }
 
-export async function deleteThread(threadId: string, user: User) {
+export async function deleteThread(
+  threadId: string,
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>
+) {
   const existing = await prisma.thread.findUnique({
     where: { id: threadId },
   });
@@ -232,7 +237,7 @@ export async function deleteThread(threadId: string, user: User) {
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
-  if (existing.authorId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (existing.authorId !== user.id && !actorPermissions.has("content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -290,7 +295,8 @@ export async function createThreadReply(
 export async function deleteThreadReply(
   threadId: string,
   replyId: string,
-  user: User
+  user: User,
+  actorPermissions: ReadonlySet<AppPermission>
 ) {
   const reply = await prisma.threadReply.findUnique({
     where: { id: replyId },
@@ -299,7 +305,7 @@ export async function deleteThreadReply(
     throw new AppError(404, "REPLY_NOT_FOUND", "Balasan diskusi tidak ditemukan.");
   }
 
-  if (reply.authorId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (reply.authorId !== user.id && !actorPermissions.has("content.manage")) {
     throw new AppError(
       403,
       "FORBIDDEN",

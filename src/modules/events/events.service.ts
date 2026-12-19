@@ -1,6 +1,6 @@
 import { Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
-import { hasPermission, isAdminRole } from "../../config/permissions";
+import type { AppPermission } from "../../config/permissions";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import { authorSummarySelect, serializeEvent } from "../../utils/serializers";
@@ -36,17 +36,10 @@ export async function listEvents(currentUserId?: string) {
 
 export async function createEvent(
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: CreateEventInput,
   ipAddress: string | null = null
 ) {
-  if (!isAdminRole(user.role) && !user.isVerified) {
-    throw new AppError(
-      403,
-      "FORBIDDEN",
-      "Hanya anggota terverifikasi atau administrator yang dapat membuat agenda."
-    );
-  }
-
   const created = await prisma.event.create({
     data: {
       creatorId: user.id,
@@ -59,7 +52,7 @@ export async function createEvent(
     include: buildEventInclude(user.id),
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "EVENT_CREATED",
@@ -76,6 +69,7 @@ export async function createEvent(
 export async function updateEvent(
   eventId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateEventInput,
   ipAddress: string | null = null
 ) {
@@ -86,7 +80,10 @@ export async function updateEvent(
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 
-  if (existing.creatorId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (
+    existing.creatorId !== user.id &&
+    !actorPermissions.has("content.manage")
+  ) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -106,7 +103,7 @@ export async function updateEvent(
     include: buildEventInclude(user.id),
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "EVENT_UPDATED",
@@ -123,6 +120,7 @@ export async function updateEvent(
 export async function deleteEvent(
   eventId: string,
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   ipAddress: string | null = null
 ) {
   const existing = await prisma.event.findUnique({
@@ -132,7 +130,10 @@ export async function deleteEvent(
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 
-  if (existing.creatorId !== user.id && !hasPermission(user.role, "content.manage")) {
+  if (
+    existing.creatorId !== user.id &&
+    !actorPermissions.has("content.manage")
+  ) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -144,7 +145,7 @@ export async function deleteEvent(
     where: { id: eventId },
   });
 
-  if (isAdminRole(user.role)) {
+  if (actorPermissions.has("admin.access")) {
     await recordAuditLog({
       actor: user,
       action: "EVENT_DELETED",

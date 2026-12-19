@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { optionalAuth, requireAuth } from "../../middleware/auth";
+import {
+  requireAnyPermission,
+  requireAuth,
+  requireVerifiedMember,
+} from "../../middleware/auth";
 import {
   createThreadController,
   createThreadReplyController,
@@ -14,16 +18,22 @@ import {
 
 export const threadsRouter = Router();
 
-threadsRouter.get("/", optionalAuth, listThreadsController);
-threadsRouter.get("/:id", optionalAuth, getThreadByIdController);
-threadsRouter.post("/", requireAuth, createThreadController);
-threadsRouter.patch("/:id", requireAuth, updateThreadController);
-threadsRouter.delete("/:id", requireAuth, deleteThreadController);
-threadsRouter.post("/:id/replies", requireAuth, createThreadReplyController);
-threadsRouter.delete(
-  "/:threadId/replies/:replyId",
-  requireAuth,
-  deleteThreadReplyController
+threadsRouter.use(requireAuth, requireVerifiedMember);
+
+threadsRouter.get("/", listThreadsController);
+threadsRouter.get("/:id", getThreadByIdController);
+threadsRouter.post(
+  "/",
+  requireAnyPermission("threads.create", "content.manage"),
+  createThreadController
 );
-threadsRouter.post("/:id/support", requireAuth, toggleThreadSupportController);
-threadsRouter.post("/:id/bookmark", requireAuth, toggleThreadBookmarkController);
+threadsRouter.patch("/:id", updateThreadController);
+threadsRouter.delete("/:id", deleteThreadController);
+threadsRouter.post(
+  "/:id/replies",
+  requireAnyPermission("threads.create", "content.manage"),
+  createThreadReplyController
+);
+threadsRouter.delete("/:threadId/replies/:replyId", deleteThreadReplyController);
+threadsRouter.post("/:id/support", toggleThreadSupportController);
+threadsRouter.post("/:id/bookmark", toggleThreadBookmarkController);

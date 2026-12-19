@@ -23,7 +23,12 @@ export async function listJobsController(req: Request, res: Response) {
 
 export async function createJobController(req: Request, res: Response) {
   const parsed = createJobSchema.parse(req.body);
-  const job = await createJob(req.user!, parsed);
+  const job = await createJob(
+    req.user!,
+    req.permissions!,
+    parsed,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 201, {
     data: job,
@@ -34,7 +39,13 @@ export async function createJobController(req: Request, res: Response) {
 export async function updateJobController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
   const parsed = updateJobSchema.parse(req.body);
-  const job = await updateJob(id, req.user!, parsed, req.ip ?? null);
+  const job = await updateJob(
+    id,
+    req.user!,
+    req.permissions!,
+    parsed,
+    req.ip ?? null
+  );
 
   return sendSuccess(res, 200, {
     data: job,
@@ -44,7 +55,7 @@ export async function updateJobController(req: Request, res: Response) {
 
 export async function deleteJobController(req: Request, res: Response) {
   const id = getParamId(req.params.id);
-  await deleteJob(id, req.user!, req.ip ?? null);
+  await deleteJob(id, req.user!, req.permissions!, req.ip ?? null);
 
   return sendSuccess(res, 200, {
     data: null,

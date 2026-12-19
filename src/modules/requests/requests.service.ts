@@ -1,15 +1,31 @@
-import { Prisma, Role, type User } from "@prisma/client";
+import { ChangeRequestType, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
+import type { AppPermission } from "../../config/permissions";
+import { isVerifiedStatus } from "../../middleware/auth";
 import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
+import { AppError } from "../../utils/response";
 import { serializeProfileChangeRequest } from "../../utils/serializers";
 import type { CreateChangeRequestInput } from "./requests.schema";
 
 export async function createProfileChangeRequest(
   user: User,
+  actorPermissions: ReadonlySet<AppPermission>,
   input: CreateChangeRequestInput,
   ipAddress: string | null
 ) {
+  if (
+    !actorPermissions.has("admin.access") &&
+    !isVerifiedStatus(user) &&
+    input.type !== ChangeRequestType.ACCOUNT_DELETION
+  ) {
+    throw new AppError(
+      403,
+      "VERIFICATION_REQUIRED",
+      "Akun yang belum terverifikasi hanya dapat mengajukan penghapusan akun. Perbaikan data sebelum disetujui dilakukan melalui formulir Pengajuan Ulang Verifikasi di halaman Profil."
+    );
+  }
+
   const created = await prisma.$transaction(async (tx) => {
     const requestRow = await tx.profileChangeRequest.create({
       data: {
@@ -27,12 +43,7 @@ export async function createProfileChangeRequest(
 
     await notifyActiveAdmins(
       {
-        roles: [
-          Role.ADMIN,
-          Role.SUPER_ADMIN,
-          Role.ADMIN_VERIFIKATOR,
-          Role.ADMIN_OPERATOR,
-        ],
+        permission: "requests.review",
         title: "Pengajuan perubahan data baru",
         detail: `${user.fullName} mengajukan permohonan ${input.type}.`,
         linkUrl: "/admin/requests",

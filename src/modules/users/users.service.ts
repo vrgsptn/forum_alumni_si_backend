@@ -9,6 +9,7 @@ import {
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { resolveUserPermissions } from "../../config/permissionStore";
 import { notifyActiveAdmins } from "../../utils/adminNotify";
 import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
@@ -42,7 +43,13 @@ export async function updateMyProfile(userId: string, input: UpdateProfileInput)
     data,
   });
 
-  return sanitizeUser(updated);
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
 }
 
 export async function updateMyPrivacy(userId: string, input: UpdatePrivacyInput) {
@@ -62,7 +69,13 @@ export async function updateMyPrivacy(userId: string, input: UpdatePrivacyInput)
     data,
   });
 
-  return sanitizeUser(updated);
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
 }
 
 export async function getMyRegistrationHistory(userId: string) {
@@ -142,7 +155,7 @@ export async function resubmitMyVerification(
 
     await notifyActiveAdmins(
       {
-        roles: [Role.ADMIN, Role.SUPER_ADMIN, Role.ADMIN_VERIFIKATOR],
+        permission: "registrations.review",
         title: "Pengajuan ulang verifikasi keanggotaan",
         detail: `${saved.fullName} mengirim ulang data/dokumen verifikasi untuk ditinjau.`,
         linkUrl: "/admin/registrations",
@@ -174,7 +187,13 @@ export async function resubmitMyVerification(
     await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
   }
 
-  return sanitizeUser(updated);
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
 }
 
 export async function changeMyPassword(
@@ -240,7 +259,13 @@ export async function uploadVerificationDocument(
     await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
   }
 
-  return sanitizeUser(updated);
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
 }
 
 export async function getUsersDirectory(query: DirectoryQueryInput) {
@@ -248,6 +273,8 @@ export async function getUsersDirectory(query: DirectoryQueryInput) {
     isActive: true,
     accountStatus: AccountStatus.ACTIVE,
     isVisibleInDirectory: true,
+    isVerified: true,
+    verificationStatus: VerificationStatus.APPROVED,
     emailVerifiedAt: { not: null },
   };
 

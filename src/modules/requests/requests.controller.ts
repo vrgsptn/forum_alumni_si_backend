@@ -13,6 +13,7 @@ export async function createChangeRequestController(
   const parsed = createChangeRequestSchema.parse(req.body);
   const created = await createProfileChangeRequest(
     req.user!,
+    req.permissions!,
     parsed,
     req.ip ?? null
   );

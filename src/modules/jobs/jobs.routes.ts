@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { optionalAuth, requireAuth } from "../../middleware/auth";
+import {
+  requireAnyPermission,
+  requireAuth,
+  requireVerifiedMember,
+} from "../../middleware/auth";
 import {
   createJobController,
   deleteJobController,
@@ -9,7 +13,13 @@ import {
 
 export const jobsRouter = Router();
 
-jobsRouter.get("/", optionalAuth, listJobsController);
-jobsRouter.post("/", requireAuth, createJobController);
-jobsRouter.patch("/:id", requireAuth, updateJobController);
-jobsRouter.delete("/:id", requireAuth, deleteJobController);
+jobsRouter.use(requireAuth, requireVerifiedMember);
+
+jobsRouter.get("/", listJobsController);
+jobsRouter.post(
+  "/",
+  requireAnyPermission("jobs.create", "content.manage"),
+  createJobController
+);
+jobsRouter.patch("/:id", updateJobController);
+jobsRouter.delete("/:id", deleteJobController);

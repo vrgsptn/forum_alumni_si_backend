@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { optionalAuth, requireAuth, requirePermission } from "../../middleware/auth";
+import {
+  requireAuth,
+  requirePermission,
+  requireVerifiedMember,
+} from "../../middleware/auth";
 import {
   createAnnouncementController,
   deleteAnnouncementController,
@@ -9,7 +13,12 @@ import {
 
 export const announcementsRouter = Router();
 
-announcementsRouter.get("/", optionalAuth, listAnnouncementsController);
+announcementsRouter.get(
+  "/",
+  requireAuth,
+  requireVerifiedMember,
+  listAnnouncementsController
+);
 announcementsRouter.post(
   "/",
   requireAuth,

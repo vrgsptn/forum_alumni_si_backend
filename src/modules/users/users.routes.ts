@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { optionalAuth, requireAuth } from "../../middleware/auth";
+import { requireAuth, requireVerifiedMember } from "../../middleware/auth";
 import { verificationUpload } from "../../middleware/upload";
 import {
   changePasswordController,
@@ -41,4 +41,4 @@ usersRouter.post(
   ]),
   uploadVerificationDocumentController
 );
-usersRouter.get("/directory", optionalAuth, directoryController);
+usersRouter.get("/directory", requireAuth, requireVerifiedMember, directoryController);
