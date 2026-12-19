@@ -2,6 +2,7 @@ import type {
   Announcement,
   AuditLog,
   Category,
+  ContentComment,
   Event,
   JobPosting,
   Notification,
@@ -87,17 +88,129 @@ export function serializeCategory(category: Category) {
   };
 }
 
+export interface ThreadReplySerializationInput extends ThreadReply {
+  author: SafeAuthorSource;
+  _count?: {
+    likes?: number;
+    children?: number;
+  };
+  likes?: { userId: string }[];
+  children?: ThreadReplySerializationInput[];
+}
+
+export interface SerializedThreadReply {
+  id: string;
+  threadId: string;
+  authorId: string;
+  parentId: string | null;
+  content: string;
+  isPinned: boolean;
+  likeCount: number;
+  isLiked: boolean;
+  replyCount: number;
+  isEdited: boolean;
+  createdAt: string;
+  updatedAt: string;
+  author: ReturnType<typeof sanitizeAuthorSummary>;
+  replies?: SerializedThreadReply[];
+}
+
 export function serializeThreadReply(
-  reply: ThreadReply & { author: SafeAuthorSource }
-) {
+  reply: ThreadReplySerializationInput,
+  currentUserId?: string
+): SerializedThreadReply {
+  const likeCount = reply._count?.likes ?? reply.likes?.length ?? 0;
+  const replyCount = reply._count?.children ?? reply.children?.length ?? 0;
+  const isLiked = currentUserId
+    ? Boolean(reply.likes?.some((item) => item.userId === currentUserId))
+    : false;
+  const isEdited = reply.updatedAt.getTime() - reply.createdAt.getTime() > 1000;
+
   return {
     id: reply.id,
     threadId: reply.threadId,
     authorId: reply.authorId,
+    parentId: reply.parentId,
     content: reply.content,
+    isPinned: reply.isPinned,
+    likeCount,
+    isLiked,
+    replyCount,
+    isEdited,
     createdAt: reply.createdAt.toISOString(),
     updatedAt: reply.updatedAt.toISOString(),
     author: sanitizeAuthorSummary(reply.author),
+    ...(reply.children
+      ? {
+          replies: reply.children.map((child) =>
+            serializeThreadReply(child, currentUserId)
+          ),
+        }
+      : {}),
+  };
+}
+
+export interface ContentCommentSerializationInput extends ContentComment {
+  author: SafeAuthorSource;
+  _count?: {
+    likes?: number;
+    children?: number;
+  };
+  likes?: { userId: string }[];
+  children?: ContentCommentSerializationInput[];
+}
+
+export interface SerializedContentComment {
+  id: string;
+  targetType: ContentComment["targetType"];
+  targetId: string;
+  authorId: string;
+  parentId: string | null;
+  content: string;
+  isPinned: boolean;
+  likeCount: number;
+  isLiked: boolean;
+  replyCount: number;
+  isEdited: boolean;
+  createdAt: string;
+  updatedAt: string;
+  author: ReturnType<typeof sanitizeAuthorSummary>;
+  replies?: SerializedContentComment[];
+}
+
+export function serializeContentComment(
+  comment: ContentCommentSerializationInput,
+  currentUserId?: string
+): SerializedContentComment {
+  const likeCount = comment._count?.likes ?? comment.likes?.length ?? 0;
+  const replyCount = comment._count?.children ?? comment.children?.length ?? 0;
+  const isLiked = currentUserId
+    ? Boolean(comment.likes?.some((item) => item.userId === currentUserId))
+    : false;
+  const isEdited = comment.updatedAt.getTime() - comment.createdAt.getTime() > 1000;
+
+  return {
+    id: comment.id,
+    targetType: comment.targetType,
+    targetId: comment.targetId,
+    authorId: comment.authorId,
+    parentId: comment.parentId,
+    content: comment.content,
+    isPinned: comment.isPinned,
+    likeCount,
+    isLiked,
+    replyCount,
+    isEdited,
+    createdAt: comment.createdAt.toISOString(),
+    updatedAt: comment.updatedAt.toISOString(),
+    author: sanitizeAuthorSummary(comment.author),
+    ...(comment.children
+      ? {
+          replies: comment.children.map((child) =>
+            serializeContentComment(child, currentUserId)
+          ),
+        }
+      : {}),
   };
 }
 
@@ -111,7 +224,7 @@ export interface ThreadSerializationInput extends Thread {
   };
   supports?: { userId: string }[];
   bookmarks?: { userId: string }[];
-  replies?: Array<ThreadReply & { author: SafeAuthorSource }>;
+  replies?: ThreadReplySerializationInput[];
 }
 
 export function serializeThread(
@@ -136,6 +249,10 @@ export function serializeThread(
     title: thread.title,
     body: thread.body,
     isPinned: thread.isPinned,
+    moderationStatus: thread.moderationStatus,
+    moderationNote: thread.moderationNote,
+    moderatedById: thread.moderatedById,
+    moderatedAt: thread.moderatedAt ? thread.moderatedAt.toISOString() : null,
     createdAt: thread.createdAt.toISOString(),
     updatedAt: thread.updatedAt.toISOString(),
     author: sanitizeAuthorSummary(thread.author),
@@ -150,7 +267,11 @@ export function serializeThread(
       bookmarks: bookmarkCount,
     },
     ...(thread.replies
-      ? { replies: thread.replies.map(serializeThreadReply) }
+      ? {
+          replies: thread.replies.map((reply) =>
+            serializeThreadReply(reply, currentUserId)
+          ),
+        }
       : {}),
   };
 }
@@ -159,8 +280,10 @@ export interface EventSerializationInput extends Event {
   creator: SafeAuthorSource;
   _count: {
     rsvps: number;
+    comments?: number;
   };
   rsvps?: { userId: string }[];
+  commentCount?: number;
 }
 
 export function serializeEvent(
@@ -171,6 +294,7 @@ export function serializeEvent(
   const attending = currentUserId
     ? Boolean(event.rsvps?.some((item) => item.userId === currentUserId))
     : false;
+  const commentCount = event.commentCount ?? event._count.comments;
 
   return {
     id: event.id,
@@ -180,21 +304,35 @@ export function serializeEvent(
     format: event.format,
     location: event.location,
     eventDate: event.eventDate.toISOString(),
+    moderationStatus: event.moderationStatus,
+    moderationNote: event.moderationNote,
+    moderatedById: event.moderatedById,
+    moderatedAt: event.moderatedAt ? event.moderatedAt.toISOString() : null,
     createdAt: event.createdAt.toISOString(),
     updatedAt: event.updatedAt.toISOString(),
     creator: sanitizeAuthorSummary(event.creator),
     attendeeCount,
     isAttending: attending,
     isRsvped: attending,
+    ...(commentCount !== undefined ? { commentCount, replyCount: commentCount } : {}),
     _count: {
       rsvps: attendeeCount,
+      ...(commentCount !== undefined ? { comments: commentCount } : {}),
     },
   };
 }
 
-export function serializeJobPosting(
-  job: JobPosting & { referrer: SafeAuthorSource }
-) {
+export interface JobSerializationInput extends JobPosting {
+  referrer: SafeAuthorSource;
+  _count?: {
+    comments?: number;
+  };
+  commentCount?: number;
+}
+
+export function serializeJobPosting(job: JobSerializationInput) {
+  const commentCount = job.commentCount ?? job._count?.comments;
+
   return {
     id: job.id,
     referrerId: job.referrerId,
@@ -212,6 +350,7 @@ export function serializeJobPosting(
     createdAt: job.createdAt.toISOString(),
     updatedAt: job.updatedAt.toISOString(),
     referrer: sanitizeAuthorSummary(job.referrer),
+    ...(commentCount !== undefined ? { commentCount, replyCount: commentCount } : {}),
   };
 }
 
@@ -332,9 +471,17 @@ export function serializeAuditLog(log: AuditLog) {
   };
 }
 
-export function serializeAnnouncement(
-  announcement: Announcement & { author: SafeAuthorSource }
-) {
+export interface AnnouncementSerializationInput extends Announcement {
+  author: SafeAuthorSource;
+  _count?: {
+    comments?: number;
+  };
+  commentCount?: number;
+}
+
+export function serializeAnnouncement(announcement: AnnouncementSerializationInput) {
+  const commentCount = announcement.commentCount ?? announcement._count?.comments;
+
   return {
     id: announcement.id,
     authorId: announcement.authorId,
@@ -346,6 +493,7 @@ export function serializeAnnouncement(
     createdAt: announcement.createdAt.toISOString(),
     updatedAt: announcement.updatedAt.toISOString(),
     author: sanitizeAuthorSummary(announcement.author),
+    ...(commentCount !== undefined ? { commentCount, replyCount: commentCount } : {}),
   };
 }
 

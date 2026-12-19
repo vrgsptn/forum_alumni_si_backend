@@ -93,6 +93,12 @@ enum PermissionEffect {
   REVOKE
 }
 
+enum CommentTargetType {
+  JOB
+  EVENT
+  ANNOUNCEMENT
+}
+
 model User {
   id                   String             @id @default(uuid())
   nim                  String             @unique
@@ -134,16 +140,21 @@ model User {
 
   sessions               Session[]
   verificationTokens     VerificationToken[]
-  threads                Thread[]
-  threadReplies          ThreadReply[]
-  threadSupports         ThreadSupport[]
-  threadBookmarks        ThreadBookmark[]
-  events                 Event[]
-  eventRsvps             EventRsvp[]
-  jobPostings            JobPosting[]
-  moderatedJobs          JobPosting[]                @relation("JobModerator")
-  announcements          Announcement[]
-  notifications          Notification[]
+  threads                    Thread[]
+  moderatedThreads           Thread[]                    @relation("ThreadModerator")
+  threadReplies              ThreadReply[]
+  threadReplyLikes           ThreadReplyLike[]
+  threadSupports             ThreadSupport[]
+  threadBookmarks            ThreadBookmark[]
+  events                     Event[]
+  moderatedEvents            Event[]                     @relation("EventModerator")
+  eventRsvps                 EventRsvp[]
+  jobPostings                JobPosting[]
+  moderatedJobs              JobPosting[]                @relation("JobModerator")
+  announcements              Announcement[]
+  contentComments            ContentComment[]
+  contentCommentLikes        ContentCommentLike[]
+  notifications              Notification[]
   auditLogs              AuditLog[]                  @relation("AuditActor")
   statusHistories        RegistrationStatusHistory[] @relation("StatusHistoryUser")
   statusChangesMade      RegistrationStatusHistory[] @relation("StatusHistoryActor")
@@ -227,24 +238,30 @@ model Category {
 }
 
 model Thread {
-  id         String   @id @default(uuid())
-  authorId   String
-  categoryId String
-  title      String
-  body       String
-  isPinned   Boolean  @default(false)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id               String           @id @default(uuid())
+  authorId         String
+  categoryId       String
+  title            String
+  body             String
+  isPinned         Boolean          @default(false)
+  moderationStatus ModerationStatus @default(APPROVED)
+  moderationNote   String?
+  moderatedById    String?
+  moderatedAt      DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
-  author    User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  category  Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  replies   ThreadReply[]
-  supports  ThreadSupport[]
-  bookmarks ThreadBookmark[]
+  author      User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  moderatedBy User?            @relation("ThreadModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  category    Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  replies     ThreadReply[]
+  supports    ThreadSupport[]
+  bookmarks   ThreadBookmark[]
 
   @@index([categoryId])
   @@index([authorId])
   @@index([createdAt])
+  @@index([moderationStatus])
   @@map("threads")
 }
 
@@ -252,15 +269,35 @@ model ThreadReply {
   id        String   @id @default(uuid())
   threadId  String
   authorId  String
+  parentId  String?
   content   String
+  isPinned  Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  thread   Thread            @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  author   User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent   ThreadReply?      @relation("ThreadReplyNesting", fields: [parentId], references: [id], onDelete: Cascade)
+  children ThreadReply[]     @relation("ThreadReplyNesting")
+  likes    ThreadReplyLike[]
 
   @@index([threadId])
+  @@index([parentId])
   @@map("thread_replies")
+}
+
+model ThreadReplyLike {
+  id        String   @id @default(uuid())
+  replyId   String
+  userId    String
+  createdAt DateTime @default(now())
+
+  reply ThreadReply @relation(fields: [replyId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([replyId, userId])
+  @@index([replyId])
+  @@map("thread_reply_likes")
 }
 
 model ThreadSupport {
@@ -290,20 +327,26 @@ model ThreadBookmark {
 }
 
 model Event {
-  id          String      @id @default(uuid())
-  creatorId   String
-  title       String
-  description String
-  format      EventFormat
-  location    String
-  eventDate   DateTime
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id               String           @id @default(uuid())
+  creatorId        String
+  title            String
+  description      String
+  format           EventFormat
+  location         String
+  eventDate        DateTime
+  moderationStatus ModerationStatus @default(APPROVED)
+  moderationNote   String?
+  moderatedById    String?
+  moderatedAt      DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
-  creator User        @relation(fields: [creatorId], references: [id], onDelete: Cascade)
-  rsvps   EventRsvp[]
+  creator     User        @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  moderatedBy User?       @relation("EventModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  rsvps       EventRsvp[]
 
   @@index([eventDate])
+  @@index([moderationStatus])
   @@map("events")
 }
 
@@ -487,4 +530,39 @@ model UserPermissionOverride {
   @@index([userId])
   @@index([permission, effect])
   @@map("user_permission_overrides")
+}
+
+model ContentComment {
+  id         String            @id @default(uuid())
+  targetType CommentTargetType
+  targetId   String
+  authorId   String
+  parentId   String?
+  content    String
+  isPinned   Boolean           @default(false)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  author   User                 @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent   ContentComment?      @relation("ContentCommentNesting", fields: [parentId], references: [id], onDelete: Cascade)
+  children ContentComment[]     @relation("ContentCommentNesting")
+  likes    ContentCommentLike[]
+
+  @@index([targetType, targetId, createdAt])
+  @@index([parentId])
+  @@map("content_comments")
+}
+
+model ContentCommentLike {
+  id        String   @id @default(uuid())
+  commentId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  comment ContentComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([commentId])
+  @@map("content_comment_likes")
 }
