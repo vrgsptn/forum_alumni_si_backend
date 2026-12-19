@@ -306,8 +306,18 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(loginNewRes.status).toBe(200);
   });
 
-  it("GET /api/users/directory returns paginated items, facets, and filters cleanly", async () => {
-    const res = await request(app).get("/api/users/directory?limit=3&page=1");
+  it("GET /api/users/directory requires verified auth and returns paginated items, facets, and filters cleanly", async () => {
+    const unauthDir = await request(app).get("/api/users/directory?limit=3&page=1");
+    expect(unauthDir.status).toBe(401);
+
+    const rakaAgent = request.agent(app);
+    const loginRes = await rakaAgent.post("/api/auth/login").send({
+      identifier: "raka.pradipta@widyatama.ac.id",
+      password: "Widyatama#2026",
+    });
+    expect(loginRes.status).toBe(200);
+
+    const res = await rakaAgent.get("/api/users/directory?limit=3&page=1");
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(Array.isArray(res.body.data.items)).toBe(true);
@@ -317,7 +327,7 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(Array.isArray(res.body.data.facets.concentrations)).toBe(true);
     expect(res.body.meta.total).toBeGreaterThanOrEqual(5);
 
-    const searchRes = await request(app).get(
+    const searchRes = await rakaAgent.get(
       "/api/users/directory?search=Amartha&academicStatus=ALUMNI"
     );
     expect(searchRes.status).toBe(200);
@@ -334,7 +344,12 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     });
     expect(loginRes.status).toBe(200);
     expect(loginRes.body.data.user.fullName).toBe("Raka Pradipta");
-    expect(loginRes.body.data.user.permissions).toEqual([]);
+    expect(loginRes.body.data.user.permissions).toEqual([
+      "community.access",
+      "threads.create",
+      "jobs.create",
+      "events.create",
+    ]);
   });
 
   it("POST /api/auth/admin-login enforces RBAC, rejects ALUMNI, and blocks SUSPENDED accounts", async () => {

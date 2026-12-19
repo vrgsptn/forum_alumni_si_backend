@@ -10,13 +10,15 @@ const TEST_EMAILS = [
   "feat.verified@widyatama.ac.id",
   "feat.unverified@widyatama.ac.id",
   "feat.admincreated@widyatama.ac.id",
+  "feat.verified2@widyatama.ac.id",
 ];
-const TEST_NIMS = ["2499000001", "2499000002", "2499000003"];
+const TEST_NIMS = ["2499000001", "2499000002", "2499000003", "2499000004"];
 const TEST_REGISTRY_NIM = "2499000099";
 
 describe("Feature Modules & Admin Integration Tests", () => {
   const adminAgent = request.agent(app);
   const verifiedAgent = request.agent(app);
+  const verified2Agent = request.agent(app);
   const unverifiedAgent = request.agent(app);
 
   let verifiedUserId = "";
@@ -132,6 +134,23 @@ describe("Feature Modules & Admin Integration Tests", () => {
       password: "Password#123",
     });
     expect(uvLogin.status).toBe(200);
+
+    const v2Res = await adminAgent.post("/api/admin/users").send({
+      nim: TEST_NIMS[3],
+      email: TEST_EMAILS[3],
+      fullName: "Test Alumni Two",
+      password: "Password#123",
+      cohortYear: 2021,
+      academicStatus: "ALUMNI",
+      role: "ALUMNI",
+      isVerified: true,
+    });
+    expect(v2Res.status).toBe(201);
+    const v2Login = await verified2Agent.post("/api/auth/login").send({
+      identifier: TEST_EMAILS[3],
+      password: "Password#123",
+    });
+    expect(v2Login.status).toBe(200);
   });
 
   afterAll(async () => {
@@ -139,8 +158,11 @@ describe("Feature Modules & Admin Integration Tests", () => {
     await prisma.$disconnect();
   });
 
-  it("GET /api/categories returns ordered categories", async () => {
-    const res = await request(app).get("/api/categories");
+  it("GET /api/categories requires verified auth and returns ordered categories", async () => {
+    const unauth = await request(app).get("/api/categories");
+    expect(unauth.status).toBe(401);
+
+    const res = await verifiedAgent.get("/api/categories");
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -153,7 +175,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
   });
 
   it("Threads CRUD, filtering, sorting, replies, notification, support & bookmark toggles work with RBAC", async () => {
-    const catsRes = await request(app).get("/api/categories");
+    const catsRes = await verifiedAgent.get("/api/categories");
     const firstCat = catsRes.body.data[0];
 
     // Unauthenticated POST fails with 401
@@ -200,7 +222,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(allCatRes.body.data.items.length).toBeGreaterThanOrEqual(1);
 
     // Non-author cannot PATCH thread (403)
-    const forbidPatch = await unverifiedAgent
+    const forbidPatch = await verified2Agent
       .patch(`/api/threads/${threadId}`)
       .send({ title: "Judul Diubah Orang Lain Yang Panjang" });
     expect(forbidPatch.status).toBe(403);
@@ -219,7 +241,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(patchRes.body.data.title).toContain("(Updated)");
 
     // Reply by another user creates Notification for thread author
-    const replyRes = await unverifiedAgent
+    const replyRes = await verified2Agent
       .post(`/api/threads/${threadId}/replies`)
       .send({ content: "Terima kasih atas pembahasannya, sangat bermanfaat!" });
     expect(replyRes.status).toBe(201);
@@ -234,7 +256,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(replyNotif).toBeDefined();
 
     // Another user cannot mark verifiedUser's notification read (403)
-    const forbidReadNotif = await unverifiedAgent.patch(
+    const forbidReadNotif = await verified2Agent.patch(
       `/api/notifications/${replyNotif.id}/read`
     );
     expect(forbidReadNotif.status).toBe(403);
@@ -251,25 +273,25 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(readAllRes.status).toBe(200);
 
     // Toggle support
-    const support1 = await unverifiedAgent.post(`/api/threads/${threadId}/support`);
+    const support1 = await verified2Agent.post(`/api/threads/${threadId}/support`);
     expect(support1.status).toBe(200);
     expect(support1.body.data).toEqual({ supported: true, supportCount: 1 });
 
-    const support2 = await unverifiedAgent.post(`/api/threads/${threadId}/support`);
+    const support2 = await verified2Agent.post(`/api/threads/${threadId}/support`);
     expect(support2.status).toBe(200);
     expect(support2.body.data).toEqual({ supported: false, supportCount: 0 });
 
     // Toggle bookmark & filter bookmarked=true
-    const bm1 = await unverifiedAgent.post(`/api/threads/${threadId}/bookmark`);
+    const bm1 = await verified2Agent.post(`/api/threads/${threadId}/bookmark`);
     expect(bm1.status).toBe(200);
     expect(bm1.body.data).toEqual({ bookmarked: true });
 
-    const bmList = await unverifiedAgent.get("/api/threads?bookmarked=true");
+    const bmList = await verified2Agent.get("/api/threads?bookmarked=true");
     expect(bmList.status).toBe(200);
     expect(bmList.body.data.items.some((t: { id: string }) => t.id === threadId)).toBe(true);
 
     // GET /api/threads/:id includes replies
-    const detailRes = await unverifiedAgent.get(`/api/threads/${threadId}`);
+    const detailRes = await verified2Agent.get(`/api/threads/${threadId}`);
     expect(detailRes.status).toBe(200);
     expect(detailRes.body.data.isBookmarked).toBe(true);
     expect(detailRes.body.data.replies.length).toBe(1);
@@ -281,7 +303,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(forbidDelReply.status).toBe(403);
 
     // Reply author deletes reply
-    const delReply = await unverifiedAgent.delete(
+    const delReply = await verified2Agent.delete(
       `/api/threads/${threadId}/replies/${replyId}`
     );
     expect(delReply.status).toBe(200);
@@ -315,13 +337,13 @@ describe("Feature Modules & Admin Integration Tests", () => {
     createdEventIds.push(eventId);
 
     // RSVP toggle
-    const rsvp1 = await unverifiedAgent.post(`/api/events/${eventId}/rsvp`);
+    const rsvp1 = await verified2Agent.post(`/api/events/${eventId}/rsvp`);
     expect(rsvp1.status).toBe(200);
     expect(rsvp1.body.data.attending).toBe(true);
     expect(rsvp1.body.data.attendeeCount).toBe(1);
 
     // List events shows attendeeCount & isAttending
-    const listRes = await unverifiedAgent.get("/api/events");
+    const listRes = await verified2Agent.get("/api/events");
     expect(listRes.status).toBe(200);
     const found = listRes.body.data.find((e: { id: string }) => e.id === eventId);
     expect(found).toBeDefined();
@@ -330,7 +352,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     expect(found.isRsvped).toBe(true);
 
     // Non-creator cannot update/delete (403)
-    const forbidUpdate = await unverifiedAgent
+    const forbidUpdate = await verified2Agent
       .patch(`/api/events/${eventId}`)
       .send({ location: "Lokasi Ilegal" });
     expect(forbidUpdate.status).toBe(403);
@@ -354,11 +376,11 @@ describe("Feature Modules & Admin Integration Tests", () => {
     const jobId = jobRes.body.data.id as string;
     createdJobIds.push(jobId);
 
-    const listJobs = await request(app).get("/api/jobs?workMode=Remote&limit=5");
+    const listJobs = await verifiedAgent.get("/api/jobs?workMode=Remote&limit=5");
     expect(listJobs.status).toBe(200);
     expect(listJobs.body.data.items.some((j: { id: string }) => j.id === jobId)).toBe(true);
 
-    const forbidDelJob = await unverifiedAgent.delete(`/api/jobs/${jobId}`);
+    const forbidDelJob = await verified2Agent.delete(`/api/jobs/${jobId}`);
     expect(forbidDelJob.status).toBe(403);
 
     const delJob = await verifiedAgent.delete(`/api/jobs/${jobId}`);
@@ -383,7 +405,7 @@ describe("Feature Modules & Admin Integration Tests", () => {
     const annId = annRes.body.data.id as string;
     createdAnnouncementIds.push(annId);
 
-    const listAnn = await request(app).get("/api/announcements?category=Akademik&limit=5");
+    const listAnn = await verifiedAgent.get("/api/announcements?category=Akademik&limit=5");
     expect(listAnn.status).toBe(200);
     expect(listAnn.body.data.items.some((a: { id: string }) => a.id === annId)).toBe(true);
 

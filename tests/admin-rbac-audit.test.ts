@@ -338,7 +338,7 @@ describe("Wave 2 Admin RBAC, 5-Status Workflow, Governance & Audit Tests", () =>
     });
     expect(privOff.status).toBe(200);
 
-    const hiddenDir = await request(app).get(
+    const hiddenDir = await superAdminAgent.get(
       `/api/users/directory?search=${encodeURIComponent(TEST_NIMS[0])}`
     );
     expect(hiddenDir.status).toBe(200);
@@ -351,7 +351,7 @@ describe("Wave 2 Admin RBAC, 5-Status Workflow, Governance & Audit Tests", () =>
     });
     expect(privOn.status).toBe(200);
 
-    const visibleDir = await request(app).get(
+    const visibleDir = await superAdminAgent.get(
       `/api/users/directory?search=${encodeURIComponent(TEST_NIMS[0])}&graduationYear=2024`
     );
     expect(visibleDir.status).toBe(200);
@@ -414,26 +414,40 @@ describe("Wave 2 Admin RBAC, 5-Status Workflow, Governance & Audit Tests", () =>
     expect(resolveRep.status).toBe(200);
     expect(resolveRep.body.data.status).toBe("RESOLVED");
 
-    // 4. JobPosting moderation (unverified -> PENDING -> operator APPROVES -> public)
-    const pendingJobRes = await unverifiedJobAgent.post("/api/jobs").send({
+    // 4. JobPosting moderation (unverified POST blocked 403; seed PENDING job -> operator APPROVES -> public)
+    const blockedUnverifiedJob = await unverifiedJobAgent.post("/api/jobs").send({
       roleTitle: "RBAC Test Job Analyst",
       company: "PT Moderasi Karya",
       workMode: "Hybrid",
       location: "Bandung",
       description: "Lowongan pengujian moderasi oleh administrator operator.",
     });
-    expect(pendingJobRes.status).toBe(201);
-    const pendingJobId = pendingJobRes.body.data.id as string;
-    createdJobIds.push(pendingJobId);
-    expect(pendingJobRes.body.data.moderationStatus).toBe("PENDING");
+    expect(blockedUnverifiedJob.status).toBe(403);
+    expect(blockedUnverifiedJob.body.error.code).toBe("VERIFICATION_REQUIRED");
 
-    // Hidden from public GET /api/jobs, visible on ?mine=true
-    const pubJobsBefore = await request(app).get("/api/jobs?search=RBAC%20Test%20Job");
+    const seededPendingJob = await prisma.jobPosting.create({
+      data: {
+        referrerId: unverifiedJobUserId,
+        roleTitle: "RBAC Test Job Analyst",
+        company: "PT Moderasi Karya",
+        workMode: "Hybrid",
+        location: "Bandung",
+        description: "Lowongan pengujian moderasi oleh administrator operator.",
+        moderationStatus: "PENDING",
+        isActive: true,
+      },
+    });
+    const pendingJobId = seededPendingJob.id;
+    createdJobIds.push(pendingJobId);
+
+    // Hidden from public GET /api/jobs, visible to operator moderation queue & owner after approval
+    const pubJobsBefore = await superAdminAgent.get("/api/jobs?search=RBAC%20Test%20Job");
     expect(pubJobsBefore.body.data.items.length).toBe(0);
 
-    const mineJobs = await unverifiedJobAgent.get("/api/jobs?mine=true");
+    const modQueue = await operatorAgent.get("/api/admin/moderation/jobs?moderationStatus=PENDING");
+    expect(modQueue.status).toBe(200);
     expect(
-      mineJobs.body.data.items.some((j: { id: string }) => j.id === pendingJobId)
+      modQueue.body.data.items.some((j: { id: string }) => j.id === pendingJobId)
     ).toBe(true);
 
     const modApprove = await operatorAgent
@@ -445,7 +459,7 @@ describe("Wave 2 Admin RBAC, 5-Status Workflow, Governance & Audit Tests", () =>
     expect(modApprove.status).toBe(200);
     expect(modApprove.body.data.moderationStatus).toBe("APPROVED");
 
-    const pubJobsAfter = await request(app).get("/api/jobs?search=RBAC%20Test%20Job");
+    const pubJobsAfter = await superAdminAgent.get("/api/jobs?search=RBAC%20Test%20Job");
     expect(pubJobsAfter.body.data.items.length).toBe(1);
 
     // 5. Event participants & User detail & Overview & Audit Logs
