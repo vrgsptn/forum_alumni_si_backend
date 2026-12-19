@@ -114,6 +114,7 @@ model User {
   academicStatus       AcademicStatus     @default(ALUMNI)
   role                 Role               @default(ALUMNI)
   roleTitle            String?
+  headline             String?
   company              String?
   bio                  String?
   phone                String?
@@ -164,6 +165,10 @@ model User {
   reportsAssigned            UserReport[]                @relation("ReportAssignee")
   permissionOverrides        UserPermissionOverride[]    @relation("UserPermissionOverrides")
   permissionOverridesGranted UserPermissionOverride[]    @relation("PermissionOverrideGrantor")
+  socialLinks                UserSocialLink[]            @relation("User")
+  certificates               UserCertificate[]
+  experiences                UserExperience[]
+  skills                     UserSkill[]
 
   @@index([cohortYear])
   @@index([academicStatus])
@@ -172,6 +177,92 @@ model User {
   @@index([studyProgram])
   @@index([graduationYear])
   @@map("users")
+}
+
+enum SocialLinkPlatform {
+  LINKEDIN
+  INSTAGRAM
+  WEBSITE
+  GITHUB
+  PORTFOLIO
+  X
+  YOUTUBE
+  CERTIFICATE
+  OTHER
+}
+
+model UserSocialLink {
+  id          String          @id @default(cuid())
+  userId      String
+  platform    SocialLinkPlatform
+  label       String
+  url         String
+  displayOrder Int            @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  user User @relation("User", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, displayOrder])
+  @@map("user_social_links")
+}
+
+model UserCertificate {
+  id            String    @id @default(uuid())
+  userId        String
+  name          String
+  issuer        String
+  issueDate     DateTime?
+  expiryDate    DateTime?
+  credentialId  String?
+  credentialUrl String?
+  description   String?
+  displayOrder  Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, displayOrder])
+  @@map("user_certificates")
+}
+
+model UserExperience {
+  id             String    @id @default(uuid())
+  userId         String
+  title          String
+  company        String
+  employmentType String?
+  location       String?
+  startDate      DateTime
+  endDate        DateTime?
+  isCurrent      Boolean   @default(false)
+  description    String?
+  displayOrder   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isCurrent, startDate])
+  @@map("user_experiences")
+}
+
+model UserSkill {
+  id           String   @id @default(uuid())
+  userId       String
+  name         String
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@index([userId, displayOrder])
+  @@map("user_skills")
 }
 
 model Session {
