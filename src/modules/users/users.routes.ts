@@ -1,15 +1,25 @@
 import { Router } from "express";
 import { requireAuth, requireVerifiedMember } from "../../middleware/auth";
-import { verificationUpload } from "../../middleware/upload";
+import {
+  avatarUpload,
+  bannerUpload,
+  verificationUpload,
+} from "../../middleware/upload";
 import {
   changePasswordController,
+  deleteAvatarController,
+  deleteBannerController,
   directoryController,
   getMeController,
   getRegistrationHistoryController,
+  getUserAvatarController,
+  getUserBannerController,
   publicUserController,
   resubmitVerificationController,
   updateMeController,
   updatePrivacyController,
+  uploadAvatarController,
+  uploadBannerController,
   uploadVerificationDocumentController,
 } from "./users.controller";
 
@@ -42,5 +52,21 @@ usersRouter.post(
   ]),
   uploadVerificationDocumentController
 );
+usersRouter.post(
+  "/me/avatar",
+  requireAuth,
+  avatarUpload.single("avatar"),
+  uploadAvatarController
+);
+usersRouter.delete("/me/avatar", requireAuth, deleteAvatarController);
+usersRouter.post(
+  "/me/banner",
+  requireAuth,
+  bannerUpload.single("banner"),
+  uploadBannerController
+);
+usersRouter.delete("/me/banner", requireAuth, deleteBannerController);
 usersRouter.get("/directory", requireAuth, requireVerifiedMember, directoryController);
+usersRouter.get("/:id/avatar", getUserAvatarController);
+usersRouter.get("/:id/banner", getUserBannerController);
 usersRouter.get("/:id", requireAuth, publicUserController);

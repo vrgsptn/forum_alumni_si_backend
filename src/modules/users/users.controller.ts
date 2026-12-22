@@ -15,8 +15,10 @@ import {
   changeMyPassword,
   getMyRegistrationHistory,
   getPublicUserProfile,
+  getUserMediaFilePath,
   getUsersDirectory,
   resubmitMyVerification,
+  updateMyMedia,
   updateMyPrivacy,
   updateMyProfile,
   uploadVerificationDocument,
@@ -160,4 +162,74 @@ export async function publicUserController(req: Request, res: Response) {
   const profile = await getPublicUserProfile(id, req.user!, req.permissions);
 
   return sendSuccess(res, 200, { data: { user: profile } });
+}
+
+export async function uploadAvatarController(req: Request, res: Response) {
+  if (!req.file) {
+    throw new AppError(400, "FILE_REQUIRED", "File foto profil wajib diunggah.");
+  }
+  try {
+    const relativePath = `${env.UPLOAD_DIR}/avatars/${req.file.filename}`;
+    const user = await updateMyMedia(req.user!, "avatar", relativePath);
+    return sendSuccess(res, 200, {
+      data: { user },
+      message: "Foto profil berhasil diperbarui.",
+    });
+  } catch (err) {
+    await fs.promises.unlink(req.file.path).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function deleteAvatarController(req: Request, res: Response) {
+  const user = await updateMyMedia(req.user!, "avatar", null);
+  return sendSuccess(res, 200, {
+    data: { user },
+    message: "Foto profil berhasil dihapus.",
+  });
+}
+
+export async function uploadBannerController(req: Request, res: Response) {
+  if (!req.file) {
+    throw new AppError(400, "FILE_REQUIRED", "File foto banner wajib diunggah.");
+  }
+  try {
+    const relativePath = `${env.UPLOAD_DIR}/banners/${req.file.filename}`;
+    const user = await updateMyMedia(req.user!, "banner", relativePath);
+    return sendSuccess(res, 200, {
+      data: { user },
+      message: "Banner profil berhasil diperbarui.",
+    });
+  } catch (err) {
+    await fs.promises.unlink(req.file.path).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function deleteBannerController(req: Request, res: Response) {
+  const user = await updateMyMedia(req.user!, "banner", null);
+  return sendSuccess(res, 200, {
+    data: { user },
+    message: "Banner profil berhasil dihapus.",
+  });
+}
+
+export async function getUserAvatarController(req: Request, res: Response) {
+  const { id } = z
+    .object({ id: z.string().uuid("ID pengguna tidak valid.") })
+    .parse(req.params);
+  const absPath = await getUserMediaFilePath(id, "avatar");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  return res.sendFile(absPath);
+}
+
+export async function getUserBannerController(req: Request, res: Response) {
+  const { id } = z
+    .object({ id: z.string().uuid("ID pengguna tidak valid.") })
+    .parse(req.params);
+  const absPath = await getUserMediaFilePath(id, "banner");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  return res.sendFile(absPath);
 }

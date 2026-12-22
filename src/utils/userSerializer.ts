@@ -24,8 +24,17 @@ export interface DirectoryUserSource extends User {
   };
 }
 
+export function buildUserMediaUrls(user: Pick<User, "id" | "avatarPath" | "bannerPath" | "updatedAt">) {
+  const version = encodeURIComponent(String(user.updatedAt?.getTime?.() ?? Date.now()));
+  return {
+    avatarUrl: user.avatarPath ? `/api/users/${user.id}/avatar?v=${version}` : null,
+    bannerUrl: user.bannerPath ? `/api/users/${user.id}/banner?v=${version}` : null,
+  };
+}
+
 export function sanitizeUser(user: User, options?: SanitizeUserOptions) {
   const effectivePermissions = options?.permissions ?? getRolePermissions(user.role);
+  const mediaUrls = buildUserMediaUrls(user);
 
   return {
     id: user.id,
@@ -57,6 +66,8 @@ export function sanitizeUser(user: User, options?: SanitizeUserOptions) {
     phone: user.phone,
     linkedinUrl: user.linkedinUrl,
     city: user.city,
+    avatarUrl: mediaUrls.avatarUrl,
+    bannerUrl: mediaUrls.bannerUrl,
     emailVerifiedAt: user.emailVerifiedAt,
     isVerified: user.isVerified,
     verificationStatus: user.verificationStatus,
@@ -139,6 +150,7 @@ export function sanitizeSkill(skill: UserSkill) {
 }
 
 export function sanitizeDirectoryUser(user: DirectoryUserSource) {
+  const mediaUrls = buildUserMediaUrls(user);
   return {
     id: user.id,
     nim: user.nim,
@@ -157,6 +169,8 @@ export function sanitizeDirectoryUser(user: DirectoryUserSource) {
     bio: user.bio,
     linkedinUrl: user.linkedinUrl,
     city: user.city,
+    avatarUrl: mediaUrls.avatarUrl,
+    bannerUrl: mediaUrls.bannerUrl,
     ...(user.showEmailInDirectory ? { email: user.email } : {}),
     ...(user.showPhoneInDirectory && user.phone ? { phone: user.phone } : {}),
     isVerified: user.isVerified,
@@ -182,6 +196,7 @@ export function sanitizePublicUser(
 ) {
   const showEmail = options?.includeEmail ?? user.showEmailInDirectory;
   const showPhone = options?.includePhone ?? user.showPhoneInDirectory;
+  const mediaUrls = buildUserMediaUrls(user);
 
   return {
     id: user.id,
@@ -201,6 +216,8 @@ export function sanitizePublicUser(
     bio: user.bio,
     linkedinUrl: user.linkedinUrl,
     city: user.city,
+    avatarUrl: mediaUrls.avatarUrl,
+    bannerUrl: mediaUrls.bannerUrl,
     ...(showEmail ? { email: user.email } : {}),
     ...(showPhone && user.phone ? { phone: user.phone } : {}),
     isVerified: user.isVerified,

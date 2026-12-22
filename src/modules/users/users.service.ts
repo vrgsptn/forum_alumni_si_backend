@@ -567,3 +567,76 @@ export async function getPublicUserProfile(
     })),
   };
 }
+
+function resolveSafeUploadPath(relativePath: string): string | null {
+  const uploadRoot = path.resolve(process.cwd(), "uploads");
+  const resolved = path.resolve(process.cwd(), relativePath);
+  if (
+    resolved !== uploadRoot &&
+    !resolved.startsWith(`${uploadRoot}${path.sep}`)
+  ) {
+    return null;
+  }
+  return resolved;
+}
+
+export async function updateMyMedia(
+  user: User,
+  kind: "avatar" | "banner",
+  relativePath: string | null
+) {
+  const oldPath = kind === "avatar" ? user.avatarPath : user.bannerPath;
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data:
+      kind === "avatar"
+        ? { avatarPath: relativePath }
+        : { bannerPath: relativePath },
+  });
+
+  if (oldPath && oldPath !== relativePath) {
+    const absOld = resolveSafeUploadPath(oldPath);
+    if (absOld) {
+      await fs.promises.unlink(absOld).catch(() => undefined);
+    }
+  }
+
+  const resolved = await resolveUserPermissions(updated);
+  return sanitizeUser(updated, {
+    permissions: resolved.effectivePermissions,
+    rolePermissions: resolved.rolePermissions,
+    permissionOverrides: resolved.overrides,
+    overrideCount: resolved.overrides.length,
+  });
+}
+
+export async function getUserMediaFilePath(
+  userId: string,
+  kind: "avatar" | "banner"
+): Promise<string> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { avatarPath: true, bannerPath: true },
+  });
+  const relativePath = kind === "avatar" ? user?.avatarPath : user?.bannerPath;
+  if (!relativePath) {
+    throw new AppError(
+      404,
+      "MEDIA_NOT_FOUND",
+      kind === "avatar"
+        ? "Foto profil belum tersedia."
+        : "Foto banner belum tersedia."
+    );
+  }
+  const absPath = resolveSafeUploadPath(relativePath);
+  if (!absPath || !fs.existsSync(absPath)) {
+    throw new AppError(
+      404,
+      "MEDIA_NOT_FOUND",
+      kind === "avatar"
+        ? "File foto profil tidak ditemukan."
+        : "File foto banner tidak ditemukan."
+    );
+  }
+  return absPath;
+}

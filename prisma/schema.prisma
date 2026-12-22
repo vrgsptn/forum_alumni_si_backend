@@ -120,6 +120,8 @@ model User {
   phone                String?
   linkedinUrl          String?
   city                 String?
+  avatarPath           String?
+  bannerPath           String?
   emailVerifiedAt      DateTime?
   isVerified           Boolean            @default(false)
   verificationStatus   VerificationStatus @default(PENDING)
