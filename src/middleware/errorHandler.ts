@@ -38,7 +38,7 @@ export function errorHandler(
         res,
         400,
         "FILE_TOO_LARGE",
-        "Ukuran berkas melebihi batas maksimal 5MB."
+        "Ukuran berkas melebihi batas maksimal yang diizinkan (maks. 3MB untuk foto profil, 5MB untuk banner/dokumen)."
       );
     }
     return sendError(res, 400, "UPLOAD_ERROR", err.message);

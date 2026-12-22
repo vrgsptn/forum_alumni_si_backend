@@ -24,7 +24,12 @@ export interface DirectoryUserSource extends User {
   };
 }
 
-export function buildUserMediaUrls(user: Pick<User, "id" | "avatarPath" | "bannerPath" | "updatedAt">) {
+export function buildUserMediaUrls(
+  user: Pick<User, "id" | "updatedAt"> & {
+    avatarPath?: string | null;
+    bannerPath?: string | null;
+  }
+) {
   const version = encodeURIComponent(String(user.updatedAt?.getTime?.() ?? Date.now()));
   return {
     avatarUrl: user.avatarPath ? `/api/users/${user.id}/avatar?v=${version}` : null,

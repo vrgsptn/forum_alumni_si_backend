@@ -13,6 +13,7 @@ import type {
   User,
   UserReport,
 } from "@prisma/client";
+import { buildUserMediaUrls } from "./userSerializer";
 
 export type SafeAuthorSource = Pick<
   User,
@@ -27,6 +28,8 @@ export type SafeAuthorSource = Pick<
   | "company"
   | "isVerified"
   | "verificationStatus"
+  | "avatarPath"
+  | "updatedAt"
 >;
 
 export const authorSummarySelect = {
@@ -41,6 +44,8 @@ export const authorSummarySelect = {
   company: true,
   isVerified: true,
   verificationStatus: true,
+  avatarPath: true,
+  updatedAt: true,
 } as const;
 
 export function getParamId(param: string | string[] | undefined): string {
@@ -61,11 +66,13 @@ export function computeInitials(fullName: string): string {
 }
 
 export function sanitizeAuthorSummary(user: SafeAuthorSource) {
+  const { avatarUrl } = buildUserMediaUrls(user);
   return {
     id: user.id,
     nim: user.nim,
     fullName: user.fullName,
     initials: computeInitials(user.fullName),
+    avatarUrl,
     cohortYear: user.cohortYear,
     academicStatus: user.academicStatus,
     studyProgram: user.studyProgram,

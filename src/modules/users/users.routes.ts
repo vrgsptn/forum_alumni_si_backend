@@ -67,6 +67,6 @@ usersRouter.post(
 );
 usersRouter.delete("/me/banner", requireAuth, deleteBannerController);
 usersRouter.get("/directory", requireAuth, requireVerifiedMember, directoryController);
-usersRouter.get("/:id/avatar", getUserAvatarController);
-usersRouter.get("/:id/banner", getUserBannerController);
+usersRouter.get("/:id/avatar", requireAuth, getUserAvatarController);
+usersRouter.get("/:id/banner", requireAuth, getUserBannerController);
 usersRouter.get("/:id", requireAuth, publicUserController);

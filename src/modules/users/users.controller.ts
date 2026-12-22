@@ -73,10 +73,22 @@ export async function resubmitVerificationController(
   res: Response
 ) {
   const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
+  const allUploadedFiles: Express.Multer.File[] = [
+    ...(req.file ? [req.file] : []),
+    ...(filesMap?.verificationDocument ?? []),
+    ...(filesMap?.document ?? []),
+  ];
   const uploadedFile =
     req.file ||
     filesMap?.verificationDocument?.[0] ||
     filesMap?.document?.[0];
+
+  // Clean up any extra duplicate file uploaded under the alternate field name
+  for (const extra of allUploadedFiles) {
+    if (uploadedFile && extra.path !== uploadedFile.path) {
+      await fs.promises.unlink(extra.path).catch(() => undefined);
+    }
+  }
 
   try {
     const parsed = resubmitVerificationSchema.parse(req.body ?? {});
@@ -114,10 +126,21 @@ export async function changePasswordController(req: Request, res: Response) {
 
 export async function uploadVerificationDocumentController(req: Request, res: Response) {
   const filesMap = req.files as Record<string, Express.Multer.File[]> | undefined;
+  const allUploadedFiles: Express.Multer.File[] = [
+    ...(req.file ? [req.file] : []),
+    ...(filesMap?.verificationDocument ?? []),
+    ...(filesMap?.document ?? []),
+  ];
   const uploadedFile =
     req.file ||
     filesMap?.verificationDocument?.[0] ||
     filesMap?.document?.[0];
+
+  for (const extra of allUploadedFiles) {
+    if (uploadedFile && extra.path !== uploadedFile.path) {
+      await fs.promises.unlink(extra.path).catch(() => undefined);
+    }
+  }
 
   if (!uploadedFile) {
     throw new AppError(
@@ -219,7 +242,7 @@ export async function getUserAvatarController(req: Request, res: Response) {
     .object({ id: z.string().uuid("ID pengguna tidak valid.") })
     .parse(req.params);
   const absPath = await getUserMediaFilePath(id, "avatar");
-  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cache-Control", "private, max-age=86400");
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   return res.sendFile(absPath);
 }
@@ -229,7 +252,7 @@ export async function getUserBannerController(req: Request, res: Response) {
     .object({ id: z.string().uuid("ID pengguna tidak valid.") })
     .parse(req.params);
   const absPath = await getUserMediaFilePath(id, "banner");
-  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.setHeader("Cache-Control", "private, max-age=86400");
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   return res.sendFile(absPath);
 }
