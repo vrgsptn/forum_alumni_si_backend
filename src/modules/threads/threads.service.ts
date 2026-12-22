@@ -300,6 +300,11 @@ export async function updateThread(
     }
   }
 
+  const hasContentEdit =
+    input.title !== undefined ||
+    input.body !== undefined ||
+    input.categoryId !== undefined;
+
   const updated = await prisma.thread.update({
     where: { id: threadId },
     data: {
@@ -309,6 +314,7 @@ export async function updateThread(
       ...(input.isPinned !== undefined && canManageContent
         ? { isPinned: input.isPinned }
         : {}),
+      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
     },
     include: buildThreadInclude(user.id),
   });

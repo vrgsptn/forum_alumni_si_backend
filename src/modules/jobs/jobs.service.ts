@@ -215,6 +215,16 @@ export async function updateJob(
     );
   }
 
+  const canManageContent = actorPermissions.has("content.manage");
+  const hasContentEdit =
+    input.roleTitle !== undefined ||
+    input.company !== undefined ||
+    input.workMode !== undefined ||
+    input.location !== undefined ||
+    input.description !== undefined ||
+    input.applicationUrl !== undefined ||
+    input.isActive !== undefined;
+
   const updated = await prisma.jobPosting.update({
     where: { id: jobId },
     data: {
@@ -227,6 +237,7 @@ export async function updateJob(
         ? { applicationUrl: input.applicationUrl }
         : {}),
       ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
     },
     include: {
       referrer: { select: authorSummarySelect },

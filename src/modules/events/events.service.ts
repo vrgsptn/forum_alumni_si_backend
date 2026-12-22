@@ -179,6 +179,14 @@ export async function updateEvent(
     );
   }
 
+  const canManageContent = actorPermissions.has("content.manage");
+  const hasContentEdit =
+    input.title !== undefined ||
+    input.description !== undefined ||
+    input.format !== undefined ||
+    input.location !== undefined ||
+    input.eventDate !== undefined;
+
   const updated = await prisma.event.update({
     where: { id: eventId },
     data: {
@@ -187,6 +195,7 @@ export async function updateEvent(
       ...(input.format !== undefined ? { format: input.format } : {}),
       ...(input.location !== undefined ? { location: input.location } : {}),
       ...(input.eventDate !== undefined ? { eventDate: input.eventDate } : {}),
+      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
     },
     include: buildEventInclude(user.id),
   });

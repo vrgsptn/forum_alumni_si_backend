@@ -341,6 +341,7 @@ model Thread {
   moderationNote   String?
   moderatedById    String?
   moderatedAt      DateTime?
+  lastEditedAt     DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
@@ -431,6 +432,7 @@ model Event {
   moderationNote   String?
   moderatedById    String?
   moderatedAt      DateTime?
+  lastEditedAt     DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
@@ -471,6 +473,7 @@ model JobPosting {
   moderationNote   String?
   moderatedById    String?
   moderatedAt      DateTime?
+  lastEditedAt     DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
 
