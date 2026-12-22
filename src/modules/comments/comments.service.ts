@@ -51,12 +51,13 @@ async function verifyCommentTargetAccess(
         referrerId: true,
         roleTitle: true,
         company: true,
+        isActive: true,
         moderationStatus: true,
       },
     });
     if (
       !job ||
-      (job.moderationStatus !== ModerationStatus.APPROVED &&
+      ((!job.isActive || job.moderationStatus !== ModerationStatus.APPROVED) &&
         job.referrerId !== userId &&
         !canModerate)
     ) {
@@ -276,6 +277,13 @@ export async function updateComment(
     throw new AppError(404, "COMMENT_NOT_FOUND", "Komentar tidak ditemukan.");
   }
 
+  await verifyCommentTargetAccess(
+    existing.targetType,
+    existing.targetId,
+    user.id,
+    actorPermissions
+  );
+
   if (input.content !== undefined && existing.authorId !== user.id) {
     throw new AppError(
       403,
@@ -325,6 +333,13 @@ export async function deleteComment(
   if (!existing) {
     throw new AppError(404, "COMMENT_NOT_FOUND", "Komentar tidak ditemukan.");
   }
+
+  await verifyCommentTargetAccess(
+    existing.targetType,
+    existing.targetId,
+    user.id,
+    actorPermissions
+  );
 
   const canManage = actorPermissions.has("content.manage");
   if (existing.authorId !== user.id && !canManage) {

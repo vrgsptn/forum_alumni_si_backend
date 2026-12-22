@@ -6,10 +6,12 @@ import {
   ModerationStatus,
   Prisma,
   ReportStatus,
+  Role,
   VerificationStatus,
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { isSuperAdminRole } from "../../config/permissions";
 import { recordAuditLog } from "../../utils/audit";
 import {
   sendChangeRequestReviewedEmail,
@@ -471,6 +473,27 @@ export async function reviewChangeRequest(
           });
         }
       } else if (existing.type === ChangeRequestType.ACCOUNT_DELETION) {
+        if (
+          isSuperAdminRole(existing.user.role) &&
+          existing.user.accountStatus === AccountStatus.ACTIVE &&
+          existing.user.isActive
+        ) {
+          const remainingSuperAdmins = await tx.user.count({
+            where: {
+              id: { not: existing.userId },
+              role: { in: [Role.SUPER_ADMIN, Role.ADMIN] },
+              accountStatus: AccountStatus.ACTIVE,
+              isActive: true,
+            },
+          });
+          if (remainingSuperAdmins === 0) {
+            throw new AppError(
+              400,
+              "LAST_SUPER_ADMIN",
+              "Tidak dapat menonaktifkan Super Admin aktif terakhir."
+            );
+          }
+        }
         await tx.user.update({
           where: { id: existing.userId },
           data: {

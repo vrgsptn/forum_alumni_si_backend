@@ -1,5 +1,15 @@
 import { z } from "zod";
 
+const isValidHttpUrl = (val: string | null | undefined) => {
+  if (val === null || val === undefined) return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
 const optionalUrl = z
   .string()
   .trim()
@@ -7,18 +17,19 @@ const optionalUrl = z
   .optional()
   .nullable()
   .transform((val) => (val && val.length > 0 ? val : null))
-  .refine(
-    (val) => {
-      if (val === null) return true;
-      try {
-        const parsed = new URL(val);
-        return parsed.protocol === "https:" || parsed.protocol === "http:";
-      } catch {
-        return false;
-      }
-    },
-    { message: "Format URL lamaran tidak valid." }
-  );
+  .refine(isValidHttpUrl, { message: "Format URL lamaran tidak valid." });
+
+const patchOptionalUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .optional()
+  .nullable()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    return val && val.length > 0 ? val : null;
+  })
+  .refine(isValidHttpUrl, { message: "Format URL lamaran tidak valid." });
 
 export const listJobsQuerySchema = z.object({
   search: z.string().trim().max(120).optional(),
@@ -72,7 +83,7 @@ export const updateJobSchema = z
     workMode: z.string().trim().min(2).max(60).optional(),
     location: z.string().trim().min(2).max(150).optional(),
     description: z.string().trim().min(10).max(5000).optional(),
-    applicationUrl: optionalUrl,
+    applicationUrl: patchOptionalUrl,
     isActive: z.boolean().optional(),
   })
   .refine(

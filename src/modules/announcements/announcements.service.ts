@@ -220,16 +220,28 @@ export async function deleteAnnouncement(
     );
   }
 
-  await prisma.announcement.delete({
-    where: { id: announcementId },
-  });
+  await prisma.$transaction(async (tx) => {
+    await tx.contentComment.deleteMany({
+      where: {
+        targetType: CommentTargetType.ANNOUNCEMENT,
+        targetId: announcementId,
+      },
+    });
 
-  await recordAuditLog({
-    actor,
-    action: "ANNOUNCEMENT_DELETED",
-    targetType: "ANNOUNCEMENT",
-    targetId: announcementId,
-    summary: `Admin menghapus pengumuman '${existing.title}'.`,
-    ipAddress,
+    await tx.announcement.delete({
+      where: { id: announcementId },
+    });
+
+    await recordAuditLog(
+      {
+        actor,
+        action: "ANNOUNCEMENT_DELETED",
+        targetType: "ANNOUNCEMENT",
+        targetId: announcementId,
+        summary: `Admin menghapus pengumuman '${existing.title}'.`,
+        ipAddress,
+      },
+      tx
+    );
   });
 }

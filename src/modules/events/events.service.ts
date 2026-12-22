@@ -168,10 +168,8 @@ export async function updateEvent(
     throw new AppError(404, "EVENT_NOT_FOUND", "Kegiatan tidak ditemukan.");
   }
 
-  if (
-    existing.creatorId !== user.id &&
-    !actorPermissions.has("content.manage")
-  ) {
+  const canManageContent = actorPermissions.has("content.manage");
+  if (existing.creatorId !== user.id && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -179,7 +177,6 @@ export async function updateEvent(
     );
   }
 
-  const canManageContent = actorPermissions.has("content.manage");
   const hasContentEdit =
     input.title !== undefined ||
     input.description !== undefined ||
@@ -187,29 +184,61 @@ export async function updateEvent(
     input.location !== undefined ||
     input.eventDate !== undefined;
 
-  const updated = await prisma.event.update({
-    where: { id: eventId },
-    data: {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.format !== undefined ? { format: input.format } : {}),
-      ...(input.location !== undefined ? { location: input.location } : {}),
-      ...(input.eventDate !== undefined ? { eventDate: input.eventDate } : {}),
-      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
-    },
-    include: buildEventInclude(user.id),
-  });
+  const shouldResubmit =
+    hasContentEdit &&
+    !canManageContent &&
+    existing.moderationStatus === ModerationStatus.REJECTED;
 
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "EVENT_UPDATED",
-      targetType: "EVENT",
-      targetId: updated.id,
-      summary: `Admin memperbarui acara '${updated.title}'.`,
-      ipAddress,
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.event.update({
+      where: { id: eventId },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.format !== undefined ? { format: input.format } : {}),
+        ...(input.location !== undefined ? { location: input.location } : {}),
+        ...(input.eventDate !== undefined ? { eventDate: input.eventDate } : {}),
+        ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
+        ...(shouldResubmit
+          ? {
+              moderationStatus: ModerationStatus.PENDING,
+              moderationNote: null,
+              moderatedAt: null,
+              moderatedById: null,
+            }
+          : {}),
+      },
+      include: buildEventInclude(user.id),
     });
-  }
+
+    if (shouldResubmit) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Kegiatan diperbarui dan menunggu moderasi ulang",
+          detail: `${user.fullName} memperbarui agenda '${saved.title}' yang sebelumnya ditolak.`,
+          linkUrl: "/admin/requests?tab=events",
+        },
+        tx
+      );
+    }
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "EVENT_UPDATED",
+          targetType: "EVENT",
+          targetId: saved.id,
+          summary: `Admin memperbarui acara '${saved.title}'.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+
+    return saved;
+  });
 
   return serializeEvent(updated, user.id);
 }
@@ -238,20 +267,32 @@ export async function deleteEvent(
     );
   }
 
-  await prisma.event.delete({
-    where: { id: eventId },
-  });
-
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "EVENT_DELETED",
-      targetType: "EVENT",
-      targetId: eventId,
-      summary: `Admin menghapus acara '${existing.title}'.`,
-      ipAddress,
+  await prisma.$transaction(async (tx) => {
+    await tx.contentComment.deleteMany({
+      where: {
+        targetType: CommentTargetType.EVENT,
+        targetId: eventId,
+      },
     });
-  }
+
+    await tx.event.delete({
+      where: { id: eventId },
+    });
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "EVENT_DELETED",
+          targetType: "EVENT",
+          targetId: eventId,
+          summary: `Admin menghapus acara '${existing.title}'.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+  });
 }
 
 export async function toggleEventRsvp(

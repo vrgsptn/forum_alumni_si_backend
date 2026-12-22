@@ -112,7 +112,7 @@ export async function getJobById(
 
   if (
     !job ||
-    (job.moderationStatus !== ModerationStatus.APPROVED &&
+    ((!job.isActive || job.moderationStatus !== ModerationStatus.APPROVED) &&
       job.referrerId !== userId &&
       !actorPermissions.has("content.manage"))
   ) {
@@ -204,10 +204,8 @@ export async function updateJob(
     throw new AppError(404, "JOB_NOT_FOUND", "Lowongan kerja tidak ditemukan.");
   }
 
-  if (
-    existing.referrerId !== user.id &&
-    !actorPermissions.has("content.manage")
-  ) {
+  const canManageContent = actorPermissions.has("content.manage");
+  if (existing.referrerId !== user.id && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -215,45 +213,76 @@ export async function updateJob(
     );
   }
 
-  const canManageContent = actorPermissions.has("content.manage");
   const hasContentEdit =
     input.roleTitle !== undefined ||
     input.company !== undefined ||
     input.workMode !== undefined ||
     input.location !== undefined ||
     input.description !== undefined ||
-    input.applicationUrl !== undefined ||
-    input.isActive !== undefined;
+    input.applicationUrl !== undefined;
 
-  const updated = await prisma.jobPosting.update({
-    where: { id: jobId },
-    data: {
-      ...(input.roleTitle !== undefined ? { roleTitle: input.roleTitle } : {}),
-      ...(input.company !== undefined ? { company: input.company } : {}),
-      ...(input.workMode !== undefined ? { workMode: input.workMode } : {}),
-      ...(input.location !== undefined ? { location: input.location } : {}),
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.applicationUrl !== undefined
-        ? { applicationUrl: input.applicationUrl }
-        : {}),
-      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
-    },
-    include: {
-      referrer: { select: authorSummarySelect },
-    },
-  });
+  const shouldResubmit =
+    hasContentEdit &&
+    !canManageContent &&
+    existing.moderationStatus === ModerationStatus.REJECTED;
 
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "JOB_UPDATED",
-      targetType: "JOB",
-      targetId: updated.id,
-      summary: `Admin memperbarui lowongan '${updated.roleTitle}' (${updated.company}).`,
-      ipAddress,
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.jobPosting.update({
+      where: { id: jobId },
+      data: {
+        ...(input.roleTitle !== undefined ? { roleTitle: input.roleTitle } : {}),
+        ...(input.company !== undefined ? { company: input.company } : {}),
+        ...(input.workMode !== undefined ? { workMode: input.workMode } : {}),
+        ...(input.location !== undefined ? { location: input.location } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.applicationUrl !== undefined
+          ? { applicationUrl: input.applicationUrl }
+          : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
+        ...(shouldResubmit
+          ? {
+              moderationStatus: ModerationStatus.PENDING,
+              moderationNote: null,
+              moderatedAt: null,
+              moderatedById: null,
+              isActive: true,
+            }
+          : {}),
+      },
+      include: {
+        referrer: { select: authorSummarySelect },
+      },
     });
-  }
+
+    if (shouldResubmit) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Lowongan diperbarui dan menunggu moderasi ulang",
+          detail: `${user.fullName} memperbarui lowongan '${saved.roleTitle}' di ${saved.company} yang sebelumnya ditolak.`,
+          linkUrl: "/admin/requests?tab=jobs",
+        },
+        tx
+      );
+    }
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "JOB_UPDATED",
+          targetType: "JOB",
+          targetId: saved.id,
+          summary: `Admin memperbarui lowongan '${saved.roleTitle}' (${saved.company}).`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+
+    return saved;
+  });
 
   return serializeJobPosting(updated);
 }
@@ -282,18 +311,30 @@ export async function deleteJob(
     );
   }
 
-  await prisma.jobPosting.delete({
-    where: { id: jobId },
-  });
-
-  if (actorPermissions.has("admin.access")) {
-    await recordAuditLog({
-      actor: user,
-      action: "JOB_DELETED",
-      targetType: "JOB",
-      targetId: jobId,
-      summary: `Admin menghapus lowongan '${existing.roleTitle}' (${existing.company}).`,
-      ipAddress,
+  await prisma.$transaction(async (tx) => {
+    await tx.contentComment.deleteMany({
+      where: {
+        targetType: CommentTargetType.JOB,
+        targetId: jobId,
+      },
     });
-  }
+
+    await tx.jobPosting.delete({
+      where: { id: jobId },
+    });
+
+    if (actorPermissions.has("admin.access")) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "JOB_DELETED",
+          targetType: "JOB",
+          targetId: jobId,
+          summary: `Admin menghapus lowongan '${existing.roleTitle}' (${existing.company}).`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+  });
 }

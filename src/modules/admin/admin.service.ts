@@ -1262,13 +1262,23 @@ export async function deleteAdminUser(
     );
   });
 
-  if (existing.verificationDocPath) {
+  const mediaPaths = [
+    existing.verificationDocPath,
+    existing.avatarPath,
+    existing.bannerPath,
+  ].filter((p): p is string => Boolean(p));
+
+  if (mediaPaths.length > 0) {
     const uploadRoot = path.resolve(process.cwd(), env.UPLOAD_DIR);
-    const targetPath = path.resolve(process.cwd(), existing.verificationDocPath);
-    const rel = path.relative(uploadRoot, targetPath);
-    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-      await fs.promises.unlink(targetPath).catch(() => undefined);
-    }
+    await Promise.all(
+      mediaPaths.map(async (storedPath) => {
+        const targetPath = path.resolve(process.cwd(), storedPath);
+        const rel = path.relative(uploadRoot, targetPath);
+        if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+          await fs.promises.unlink(targetPath).catch(() => undefined);
+        }
+      })
+    );
   }
 }
 

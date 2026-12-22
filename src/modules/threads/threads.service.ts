@@ -2,6 +2,7 @@ import { ModerationStatus, Prisma, type User } from "@prisma/client";
 import { prisma } from "../../config/db";
 import type { AppPermission } from "../../config/permissions";
 import { notifyActiveAdmins } from "../../utils/adminNotify";
+import { recordAuditLog } from "../../utils/audit";
 import { AppError } from "../../utils/response";
 import {
   authorSummarySelect,
@@ -264,7 +265,8 @@ export async function updateThread(
   threadId: string,
   user: User,
   actorPermissions: ReadonlySet<AppPermission>,
-  input: UpdateThreadInput
+  input: UpdateThreadInput,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.thread.findUnique({
     where: { id: threadId },
@@ -305,18 +307,61 @@ export async function updateThread(
     input.body !== undefined ||
     input.categoryId !== undefined;
 
-  const updated = await prisma.thread.update({
-    where: { id: threadId },
-    data: {
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.body !== undefined ? { body: input.body } : {}),
-      ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
-      ...(input.isPinned !== undefined && canManageContent
-        ? { isPinned: input.isPinned }
-        : {}),
-      ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
-    },
-    include: buildThreadInclude(user.id),
+  const shouldResubmit =
+    hasContentEdit &&
+    !canManageContent &&
+    existing.moderationStatus === ModerationStatus.REJECTED;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.thread.update({
+      where: { id: threadId },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+        ...(input.isPinned !== undefined && canManageContent
+          ? { isPinned: input.isPinned }
+          : {}),
+        ...(hasContentEdit ? { lastEditedAt: new Date() } : {}),
+        ...(shouldResubmit
+          ? {
+              moderationStatus: ModerationStatus.PENDING,
+              moderationNote: null,
+              moderatedAt: null,
+              moderatedById: null,
+            }
+          : {}),
+      },
+      include: buildThreadInclude(user.id),
+    });
+
+    if (shouldResubmit) {
+      await notifyActiveAdmins(
+        {
+          permission: "content.manage",
+          title: "Utas diskusi diperbarui dan menunggu moderasi ulang",
+          detail: `${user.fullName} memperbarui utas '${saved.title}' yang sebelumnya ditolak.`,
+          linkUrl: "/admin/requests?tab=threads",
+        },
+        tx
+      );
+    }
+
+    if (canManageContent && existing.authorId !== user.id) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "THREAD_UPDATED",
+          targetType: "THREAD",
+          targetId: saved.id,
+          summary: `Moderator memperbarui utas '${saved.title}'.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
+
+    return saved;
   });
 
   return serializeThread(updated, user.id);
@@ -325,7 +370,8 @@ export async function updateThread(
 export async function deleteThread(
   threadId: string,
   user: User,
-  actorPermissions: ReadonlySet<AppPermission>
+  actorPermissions: ReadonlySet<AppPermission>,
+  ipAddress: string | null = null
 ) {
   const existing = await prisma.thread.findUnique({
     where: { id: threadId },
@@ -334,7 +380,8 @@ export async function deleteThread(
     throw new AppError(404, "THREAD_NOT_FOUND", "Utas diskusi tidak ditemukan.");
   }
 
-  if (existing.authorId !== user.id && !actorPermissions.has("content.manage")) {
+  const canManageContent = actorPermissions.has("content.manage");
+  if (existing.authorId !== user.id && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -342,8 +389,24 @@ export async function deleteThread(
     );
   }
 
-  await prisma.thread.delete({
-    where: { id: threadId },
+  await prisma.$transaction(async (tx) => {
+    await tx.thread.delete({
+      where: { id: threadId },
+    });
+
+    if (canManageContent && existing.authorId !== user.id) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "THREAD_DELETED",
+          targetType: "THREAD",
+          targetId: threadId,
+          summary: `Moderator menghapus utas '${existing.title}'.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
   });
 }
 
@@ -453,6 +516,8 @@ export async function updateThreadReply(
   actorPermissions: ReadonlySet<AppPermission>,
   input: UpdateReplyInput
 ) {
+  await assertThreadReadable(threadId, user.id, actorPermissions);
+
   const reply = await prisma.threadReply.findUnique({
     where: { id: replyId },
   });
@@ -543,7 +608,8 @@ export async function deleteThreadReply(
   threadId: string,
   replyId: string,
   user: User,
-  actorPermissions: ReadonlySet<AppPermission>
+  actorPermissions: ReadonlySet<AppPermission>,
+  ipAddress: string | null = null
 ) {
   const reply = await prisma.threadReply.findUnique({
     where: { id: replyId },
@@ -552,7 +618,8 @@ export async function deleteThreadReply(
     throw new AppError(404, "REPLY_NOT_FOUND", "Balasan diskusi tidak ditemukan.");
   }
 
-  if (reply.authorId !== user.id && !actorPermissions.has("content.manage")) {
+  const canManageContent = actorPermissions.has("content.manage");
+  if (reply.authorId !== user.id && !canManageContent) {
     throw new AppError(
       403,
       "FORBIDDEN",
@@ -560,8 +627,24 @@ export async function deleteThreadReply(
     );
   }
 
-  await prisma.threadReply.delete({
-    where: { id: replyId },
+  await prisma.$transaction(async (tx) => {
+    await tx.threadReply.delete({
+      where: { id: replyId },
+    });
+
+    if (canManageContent && reply.authorId !== user.id) {
+      await recordAuditLog(
+        {
+          actor: user,
+          action: "THREAD_REPLY_DELETED",
+          targetType: "THREAD",
+          targetId: threadId,
+          summary: `Moderator menghapus balasan ${replyId} pada utas ${threadId}.`,
+          ipAddress,
+        },
+        tx
+      );
+    }
   });
 }
 
