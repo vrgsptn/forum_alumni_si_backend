@@ -123,8 +123,6 @@ async function authenticateCredentialsAndCreateSession(
     throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
   }
 
-  assertAccountActiveForLogin(user);
-
   const now = new Date();
   if (user.lockedUntil && user.lockedUntil > now) {
     throw new AppError(
@@ -151,6 +149,8 @@ async function authenticateCredentialsAndCreateSession(
 
     throw new AppError(401, "INVALID_CREDENTIALS", "Email/NIM atau password salah.");
   }
+
+  assertAccountActiveForLogin(user);
 
   const resolvedPermissions = await resolveUserPermissions(user);
 
@@ -401,8 +401,11 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
     where: { nim: user.nim },
   });
 
+  const alreadyApproved =
+    user.verificationStatus === VerificationStatus.APPROVED && user.isVerified;
   const isRegistryMatched = matchesAcademicRegistry(registry, user);
-  const nextStatus = isRegistryMatched
+  const nextIsVerified = alreadyApproved || isRegistryMatched;
+  const nextStatus = nextIsVerified
     ? VerificationStatus.APPROVED
     : VerificationStatus.PENDING;
 
@@ -425,12 +428,12 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
       where: { id: user.id },
       data: {
         emailVerifiedAt: user.emailVerifiedAt ?? now,
-        isVerified: isRegistryMatched,
+        isVerified: nextIsVerified,
         verificationStatus: nextStatus,
       },
     });
 
-    if (isRegistryMatched) {
+    if (!alreadyApproved && isRegistryMatched) {
       await tx.registrationStatusHistory.create({
         data: {
           userId: user.id,
@@ -439,7 +442,7 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
           reason: "Terverifikasi otomatis melalui pencocokan AcademicRegistry.",
         },
       });
-    } else if (user.verificationStatus !== VerificationStatus.PENDING) {
+    } else if (!alreadyApproved && user.verificationStatus !== VerificationStatus.PENDING) {
       await tx.registrationStatusHistory.create({
         data: {
           userId: user.id,
@@ -453,7 +456,7 @@ export async function verifyUserEmail(input: VerifyEmailInput) {
     return saved;
   });
 
-  if (isRegistryMatched) {
+  if (nextIsVerified) {
     await sendRegistrationApprovedEmail({
       to: updatedUser.email,
       fullName: updatedUser.fullName,

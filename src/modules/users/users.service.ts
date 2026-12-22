@@ -9,6 +9,7 @@ import {
   type User,
 } from "@prisma/client";
 import { prisma } from "../../config/db";
+import { env } from "../../config/env";
 import { isSuperAdminRole, type AppPermission } from "../../config/permissions";
 import { resolveUserPermissions } from "../../config/permissionStore";
 import { isVerifiedStatus } from "../../middleware/auth";
@@ -193,8 +194,10 @@ export async function resubmitMyVerification(
     user.verificationDocPath &&
     user.verificationDocPath !== relativeDocPath
   ) {
-    const oldAbsolutePath = path.resolve(process.cwd(), user.verificationDocPath);
-    await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
+    const oldAbsolutePath = resolveSafeUploadPath(user.verificationDocPath);
+    if (oldAbsolutePath) {
+      await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
+    }
   }
 
   const resolved = await resolveUserPermissions(updated);
@@ -240,6 +243,14 @@ export async function uploadVerificationDocument(
   user: User,
   relativeDocPath: string
 ) {
+  if (user.verificationStatus === VerificationStatus.APPROVED && user.isVerified) {
+    throw new AppError(
+      400,
+      "ALREADY_APPROVED",
+      "Status keanggotaan Anda sudah disetujui."
+    );
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const saved = await tx.user.update({
       where: { id: user.id },
@@ -261,12 +272,24 @@ export async function uploadVerificationDocument(
       },
     });
 
+    await notifyActiveAdmins(
+      {
+        permission: "registrations.review",
+        title: "Dokumen verifikasi baru diunggah",
+        detail: `${saved.fullName} mengunggah dokumen verifikasi untuk ditinjau.`,
+        linkUrl: "/admin/registrations",
+      },
+      tx
+    );
+
     return saved;
   });
 
   if (user.verificationDocPath && user.verificationDocPath !== relativeDocPath) {
-    const oldAbsolutePath = path.resolve(process.cwd(), user.verificationDocPath);
-    await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
+    const oldAbsolutePath = resolveSafeUploadPath(user.verificationDocPath);
+    if (oldAbsolutePath) {
+      await fs.promises.unlink(oldAbsolutePath).catch(() => undefined);
+    }
   }
 
   const resolved = await resolveUserPermissions(updated);
@@ -317,6 +340,7 @@ export async function getUsersDirectory(query: DirectoryQueryInput) {
       { fullName: { contains: q, mode: "insensitive" } },
       { nim: { contains: q, mode: "insensitive" } },
       { roleTitle: { contains: q, mode: "insensitive" } },
+      { headline: { contains: q, mode: "insensitive" } },
       { company: { contains: q, mode: "insensitive" } },
       { city: { contains: q, mode: "insensitive" } },
       { concentration: { contains: q, mode: "insensitive" } },
@@ -412,6 +436,14 @@ export async function getPublicUserProfile(
         verificationStatus: viewer.verificationStatus,
         isVerified: viewer.isVerified,
       }
+    );
+  }
+
+  if (!isSelf && !hasAdminAccess && !viewerPermissions?.has("community.access")) {
+    throw new AppError(
+      403,
+      "COMMUNITY_ACCESS_RESTRICTED",
+      "Akses portal komunitas pada akun Anda sedang dibatasi oleh administrator."
     );
   }
 
@@ -569,12 +601,10 @@ export async function getPublicUserProfile(
 }
 
 function resolveSafeUploadPath(relativePath: string): string | null {
-  const uploadRoot = path.resolve(process.cwd(), "uploads");
+  const uploadRoot = path.resolve(process.cwd(), env.UPLOAD_DIR);
   const resolved = path.resolve(process.cwd(), relativePath);
-  if (
-    resolved !== uploadRoot &&
-    !resolved.startsWith(`${uploadRoot}${path.sep}`)
-  ) {
+  const rel = path.relative(uploadRoot, resolved);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
     return null;
   }
   return resolved;
@@ -629,7 +659,21 @@ export async function getUserMediaFilePath(
     );
   }
   const absPath = resolveSafeUploadPath(relativePath);
-  if (!absPath || !fs.existsSync(absPath)) {
+  if (!absPath) {
+    throw new AppError(
+      404,
+      "MEDIA_NOT_FOUND",
+      kind === "avatar"
+        ? "File foto profil tidak ditemukan."
+        : "File foto banner tidak ditemukan."
+    );
+  }
+  try {
+    const stat = await fs.promises.stat(absPath);
+    if (!stat.isFile()) {
+      throw new Error("not-a-file");
+    }
+  } catch {
     throw new AppError(
       404,
       "MEDIA_NOT_FOUND",

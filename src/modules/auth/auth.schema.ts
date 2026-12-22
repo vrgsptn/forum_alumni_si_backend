@@ -57,7 +57,10 @@ export const registerSchema = z
       .optional()
       .nullable()
       .transform((val) => (val && val.length > 0 ? val : null)),
-    academicStatus: z.nativeEnum(AcademicStatus),
+    academicStatus: z.preprocess(
+      (val) => (val === "" || val === null || val === undefined ? undefined : val),
+      z.nativeEnum(AcademicStatus).default(AcademicStatus.ALUMNI)
+    ),
     email: z
       .string()
       .trim()
@@ -70,7 +73,17 @@ export const registerSchema = z
   .refine((data) => data.password === data.confirmPassword, {
     message: "Konfirmasi password tidak cocok.",
     path: ["confirmPassword"],
-  });
+  })
+  .refine(
+    (data) =>
+      data.graduationYear === undefined ||
+      data.graduationYear === null ||
+      data.graduationYear >= data.cohortYear,
+    {
+      message: "Tahun lulus tidak boleh lebih awal dari tahun angkatan.",
+      path: ["graduationYear"],
+    }
+  );
 
 export const verifyEmailSchema = z.union([
   z.object({

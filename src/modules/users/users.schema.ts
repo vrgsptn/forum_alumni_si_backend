@@ -11,15 +11,31 @@ const nullableText = (maxLen: number) =>
     .transform((val) => (val && val.length > 0 ? val : null))
     .optional();
 
-export const updateProfileSchema = z.object({
-  fullName: z.string().trim().min(2, "Nama lengkap minimal 2 karakter.").max(120).optional(),
-  graduationYear: z.coerce
+const emptyToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    schema.optional()
+  );
+
+const nullableGraduationYearSchema = z.preprocess(
+  (val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    if (typeof val === "string" && val.trim() === "") return null;
+    return val;
+  },
+  z.coerce
     .number()
     .int("Tahun lulus harus berupa bilangan bulat.")
     .min(1990, "Tahun lulus minimal 1990.")
     .max(2040, "Tahun lulus tidak valid.")
+    .nullable()
     .optional()
-    .nullable(),
+);
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2, "Nama lengkap minimal 2 karakter.").max(120).optional(),
+  graduationYear: nullableGraduationYearSchema,
   roleTitle: nullableText(120),
   headline: nullableText(160),
   company: nullableText(120),
@@ -72,17 +88,18 @@ export const updatePrivacySchema = z
   );
 
 export const resubmitVerificationSchema = z.object({
-  fullName: z.string().trim().min(2).max(120).optional(),
-  nim: z
-    .string()
-    .trim()
-    .regex(/^\d{8,14}$/, "NIM harus terdiri dari 8 sampai 14 digit angka.")
-    .optional(),
-  cohortYear: z.coerce.number().int().min(1990).max(2035).optional(),
-  graduationYear: z.coerce.number().int().min(1990).max(2040).optional().nullable(),
-  university: z.string().trim().min(2).max(120).optional(),
-  faculty: z.string().trim().min(2).max(120).optional(),
-  studyProgram: z.string().trim().min(2).max(120).optional(),
+  fullName: emptyToUndefined(z.string().trim().min(2).max(120)),
+  nim: emptyToUndefined(
+    z
+      .string()
+      .trim()
+      .regex(/^\d{8,14}$/, "NIM harus terdiri dari 8 sampai 14 digit angka.")
+  ),
+  cohortYear: emptyToUndefined(z.coerce.number().int().min(1990).max(2035)),
+  graduationYear: nullableGraduationYearSchema,
+  university: emptyToUndefined(z.string().trim().min(2).max(120)),
+  faculty: emptyToUndefined(z.string().trim().min(2).max(120)),
+  studyProgram: emptyToUndefined(z.string().trim().min(2).max(120)),
   concentration: nullableText(120),
 });
 
@@ -98,13 +115,13 @@ export const changePasswordSchema = z
   });
 
 export const directoryQuerySchema = z.object({
-  search: z.string().trim().max(120).optional(),
-  cohort: z.coerce.number().int().min(1990).max(2035).optional(),
-  cohortYear: z.coerce.number().int().min(1990).max(2035).optional(),
-  graduationYear: z.coerce.number().int().min(1990).max(2040).optional(),
-  studyProgram: z.string().trim().max(120).optional(),
-  concentration: z.string().trim().max(120).optional(),
-  academicStatus: z.nativeEnum(AcademicStatus).optional(),
+  search: emptyToUndefined(z.string().trim().max(120)),
+  cohort: emptyToUndefined(z.coerce.number().int().min(1990).max(2035)),
+  cohortYear: emptyToUndefined(z.coerce.number().int().min(1990).max(2035)),
+  graduationYear: emptyToUndefined(z.coerce.number().int().min(1990).max(2040)),
+  studyProgram: emptyToUndefined(z.string().trim().max(120)),
+  concentration: emptyToUndefined(z.string().trim().max(120)),
+  academicStatus: emptyToUndefined(z.nativeEnum(AcademicStatus)),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
 });

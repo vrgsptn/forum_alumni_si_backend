@@ -21,6 +21,12 @@ export const safeHttpUrlSchema = z
     { message: "Format URL tidak valid (gunakan http:// atau https://)." }
   );
 
+const displayOrderSchema = z.coerce
+  .number()
+  .int("Urutan tampilan harus berupa bilangan bulat.")
+  .min(0, "Urutan tampilan tidak boleh negatif.")
+  .max(999, "Urutan tampilan maksimal 999.");
+
 export const socialLinkCreateSchema = z.object({
   platform: z.nativeEnum(SocialLinkPlatform),
   label: z
@@ -29,17 +35,22 @@ export const socialLinkCreateSchema = z.object({
     .min(1, "Label wajib diisi.")
     .max(MAX_LABEL_LEN, `Label maksimal ${MAX_LABEL_LEN} karakter.`),
   url: safeHttpUrlSchema,
-  displayOrder: z.coerce
-    .number()
-    .int("Urutan tampilan harus berupa bilangan bulat.")
-    .min(0, "Urutan tampilan tidak boleh negatif.")
-    .max(999, "Urutan tampilan maksimal 999.")
-    .default(0),
+  displayOrder: displayOrderSchema.default(0),
 });
 
-export const socialLinkUpdateSchema = socialLinkCreateSchema
-  .partial()
-  .refine((data) => Object.keys(data).length > 0, {
+export const socialLinkUpdateSchema = z
+  .object({
+    platform: z.nativeEnum(SocialLinkPlatform).optional(),
+    label: z
+      .string()
+      .trim()
+      .min(1, "Label wajib diisi.")
+      .max(MAX_LABEL_LEN, `Label maksimal ${MAX_LABEL_LEN} karakter.`)
+      .optional(),
+    url: safeHttpUrlSchema.optional(),
+    displayOrder: displayOrderSchema.optional(),
+  })
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
     message: "Minimal satu kolom harus diperbarui.",
   });
 
