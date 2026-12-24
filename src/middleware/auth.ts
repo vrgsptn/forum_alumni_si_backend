@@ -4,7 +4,7 @@ import { prisma } from "../config/db";
 import { env } from "../config/env";
 import type { AppPermission } from "../config/permissions";
 import { resolveUserPermissions } from "../config/permissionStore";
-import { sha256 } from "../utils/crypto";
+import { verifyAccessToken } from "../utils/jwt";
 import { AppError } from "../utils/response";
 
 export function isVerifiedStatus(
@@ -27,24 +27,41 @@ export function getIdleTimeoutMs(
   return minutes * 60 * 1000;
 }
 
-function clearAuthCookie(res?: Response) {
-  res?.clearCookie(env.SESSION_COOKIE_NAME, {
+export function clearAllAuthCookies(res?: Response) {
+  const opts = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     path: "/",
     secure: env.NODE_ENV === "production",
-  });
+  };
+  res?.clearCookie(env.SESSION_COOKIE_NAME, opts);
+  res?.clearCookie(env.REFRESH_COOKIE_NAME, opts);
 }
 
 async function resolveSession(req: Request, res?: Response): Promise<void> {
-  const rawToken = req.cookies?.[env.SESSION_COOKIE_NAME];
-  if (!rawToken || typeof rawToken !== "string") {
+  const rawAccessToken = req.cookies?.[env.SESSION_COOKIE_NAME];
+  const rawRefreshToken = req.cookies?.[env.REFRESH_COOKIE_NAME];
+
+  if (!rawAccessToken || typeof rawAccessToken !== "string") {
+    if (rawRefreshToken && typeof rawRefreshToken === "string") {
+      req.sessionExpiredReason = "ACCESS_TOKEN_EXPIRED";
+    }
     return;
   }
 
-  const tokenHash = sha256(rawToken);
+  const verified = verifyAccessToken(rawAccessToken);
+  if (verified.status === "expired") {
+    req.sessionExpiredReason = "ACCESS_TOKEN_EXPIRED";
+    return;
+  }
+  if (verified.status === "invalid") {
+    req.sessionExpiredReason = "EXPIRED";
+    return;
+  }
+
+  const { payload } = verified;
   const session = await prisma.session.findUnique({
-    where: { tokenHash },
+    where: { id: payload.sid },
     include: {
       user: {
         include: {
@@ -62,7 +79,12 @@ async function resolveSession(req: Request, res?: Response): Promise<void> {
     },
   });
 
-  if (!session) {
+  if (
+    !session ||
+    session.userId !== payload.sub ||
+    session.familyId !== payload.fid
+  ) {
+    req.sessionExpiredReason = "EXPIRED";
     return;
   }
 
@@ -73,7 +95,7 @@ async function resolveSession(req: Request, res?: Response): Promise<void> {
     !session.user.isActive
   ) {
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
-    clearAuthCookie(res);
+    clearAllAuthCookies(res);
     req.sessionExpiredReason = "EXPIRED";
     return;
   }
@@ -85,7 +107,7 @@ async function resolveSession(req: Request, res?: Response): Promise<void> {
 
   if (session.lastActivityAt.getTime() + idleTimeoutMs <= now.getTime()) {
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
-    clearAuthCookie(res);
+    clearAllAuthCookies(res);
     req.sessionExpiredReason = "IDLE_TIMEOUT";
     return;
   }
@@ -130,6 +152,15 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     await resolveSession(req, res);
     if (!req.user) {
+      if (req.sessionExpiredReason === "ACCESS_TOKEN_EXPIRED") {
+        return next(
+          new AppError(
+            401,
+            "ACCESS_TOKEN_EXPIRED",
+            "Token akses kedaluwarsa. Memperbarui sesi..."
+          )
+        );
+      }
       if (req.sessionExpiredReason === "IDLE_TIMEOUT") {
         return next(
           new AppError(

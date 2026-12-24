@@ -14,7 +14,7 @@ declare global {
         idleExpiresAt: Date;
         rememberMe: boolean;
       };
-      sessionExpiredReason?: "EXPIRED" | "IDLE_TIMEOUT";
+      sessionExpiredReason?: "EXPIRED" | "IDLE_TIMEOUT" | "ACCESS_TOKEN_EXPIRED";
       permissions?: Set<AppPermission>;
       permissionList?: AppPermission[];
       rolePermissions?: AppPermission[];

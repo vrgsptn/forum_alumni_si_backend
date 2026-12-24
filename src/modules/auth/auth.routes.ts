@@ -1,17 +1,25 @@
 import { Router } from "express";
 import { requireAuth } from "../../middleware/auth";
-import { authRateLimiter, sensitiveAuthRateLimiter } from "../../middleware/rateLimit";
+import {
+  authRateLimiter,
+  refreshRateLimiter,
+  sensitiveAuthRateLimiter,
+} from "../../middleware/rateLimit";
 import { verificationUpload } from "../../middleware/upload";
 import {
   adminLoginController,
   forgotPasswordController,
   keepAliveController,
+  listSessionsController,
   loginController,
+  logoutAllController,
   logoutController,
   meController,
+  refreshController,
   registerController,
   resendVerificationController,
   resetPasswordController,
+  revokeSessionController,
   verifyEmailController,
 } from "./auth.controller";
 
@@ -31,7 +39,11 @@ authRouter.post(
 );
 authRouter.post("/login", authRateLimiter, loginController);
 authRouter.post("/admin-login", authRateLimiter, adminLoginController);
+authRouter.post("/refresh", refreshRateLimiter, refreshController);
 authRouter.post("/logout", logoutController);
+authRouter.post("/logout-all", requireAuth, logoutAllController);
+authRouter.get("/sessions", requireAuth, listSessionsController);
+authRouter.delete("/sessions/:id", requireAuth, revokeSessionController);
 authRouter.get("/me", requireAuth, meController);
 authRouter.post("/keep-alive", requireAuth, keepAliveController);
 authRouter.post("/forgot-password", sensitiveAuthRateLimiter, forgotPasswordController);
