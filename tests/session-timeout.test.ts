@@ -5,17 +5,17 @@ import { prisma } from "../src/config/db";
 import { env } from "../src/config/env";
 import { sha256 } from "../src/utils/crypto";
 
-function extractSessionToken(cookies: string[] | string | undefined): string {
+function extractRefreshToken(cookies: string[] | string | undefined): string {
   const list = Array.isArray(cookies) ? cookies : cookies ? [cookies] : [];
   for (const cookie of list) {
     const match = cookie.match(
-      new RegExp(`(?:^|;\\s*)${env.SESSION_COOKIE_NAME}=([^;]+)`)
+      new RegExp(`(?:^|;\\s*)${env.REFRESH_COOKIE_NAME}=([^;]+)`)
     );
     if (match?.[1]) {
       return match[1];
     }
   }
-  throw new Error("Session cookie not found in response.");
+  throw new Error("Refresh cookie not found in response.");
 }
 
 describe("Idle Session Timeout & Keep-Alive", () => {
@@ -42,7 +42,7 @@ describe("Idle Session Timeout & Keep-Alive", () => {
       rememberMe: false,
     });
     expect(res.status).toBe(200);
-    const token = extractSessionToken(res.headers["set-cookie"]);
+    const token = extractRefreshToken(res.headers["set-cookie"]);
     const tokenHash = sha256(token);
     createdTokenHashes.push(tokenHash);
     return { agent, res, tokenHash };
