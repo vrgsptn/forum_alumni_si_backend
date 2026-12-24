@@ -45,3 +45,17 @@ export const sensitiveAuthRateLimiter = rateLimit({
     },
   },
 });
+
+export const refreshRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: isTest ? 1000 : 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: "RATE_LIMIT_EXCEEDED",
+      message: "Terlalu banyak permintaan pembaruan sesi. Silakan coba lagi nanti.",
+    },
+  },
+});

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import {
   AccountStatus,
@@ -8,7 +9,9 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
+import type { AppPermission } from "../../config/permissions";
 import { resolveUserPermissions } from "../../config/permissionStore";
+import { getIdleTimeoutMs } from "../../middleware/auth";
 import { recordAuditLog } from "../../utils/audit";
 import {
   generateOtp6,
@@ -17,6 +20,7 @@ import {
   normalizeComparisonText,
   sha256,
 } from "../../utils/crypto";
+import { signAccessToken, verifyAccessToken } from "../../utils/jwt";
 import {
   sendPasswordResetEmail,
   sendRegistrationApprovedEmail,
@@ -81,6 +85,45 @@ async function createAndSendEmailVerification(user: {
     otp,
     verificationUrl,
   });
+}
+
+export interface SessionInfoPayload {
+  id?: string;
+  expiresAt: Date;
+  lastActivityAt: Date;
+  idleTimeoutMs: number;
+  idleExpiresAt: Date;
+  rememberMe: boolean;
+}
+
+export function serializeSessionInfo(info: SessionInfoPayload) {
+  return {
+    ...(info.id ? { id: info.id } : {}),
+    expiresAt: info.expiresAt.toISOString(),
+    lastActivityAt: info.lastActivityAt.toISOString(),
+    idleTimeoutMs: info.idleTimeoutMs,
+    idleExpiresAt: info.idleExpiresAt.toISOString(),
+    rememberMe: info.rememberMe,
+  };
+}
+
+export async function keepAliveSession(
+  sessionId: string,
+  idleTimeoutMs: number
+): Promise<SessionInfoPayload> {
+  const now = new Date();
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: { lastActivityAt: now },
+  });
+  return {
+    id: updated.id,
+    expiresAt: updated.expiresAt,
+    lastActivityAt: updated.lastActivityAt,
+    idleTimeoutMs,
+    idleExpiresAt: new Date(updated.lastActivityAt.getTime() + idleTimeoutMs),
+    rememberMe: updated.rememberMe,
+  };
 }
 
 function assertAccountActiveForLogin(user: User) {
@@ -182,30 +225,55 @@ async function authenticateCredentialsAndCreateSession(
     );
   }
 
-  const rawSessionToken = generateRandomTokenHex(32);
+  const familyId = crypto.randomUUID();
+  const rawRefreshToken = generateRandomTokenHex(32);
+  const refreshTokenHash = sha256(rawRefreshToken);
   const ttlDays = input.rememberMe ? env.REMEMBER_ME_TTL_DAYS : env.SESSION_TTL_DAYS;
-  const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+  const refreshTtlMs = ttlDays * 24 * 60 * 60 * 1000;
+  const accessTtlMs = env.ACCESS_TOKEN_TTL_MINUTES * 60 * 1000;
+  const expiresAt = new Date(now.getTime() + refreshTtlMs);
+  const idleTimeoutMs = getIdleTimeoutMs(
+    new Set<AppPermission>(resolvedPermissions.effectivePermissions)
+  );
+  const idleExpiresAt = new Date(now.getTime() + idleTimeoutMs);
 
-  const [updatedUser] = await prisma.$transaction([
-    prisma.user.update({
+  const { updatedUser, createdSession } = await prisma.$transaction(async (tx) => {
+    const savedUser = await tx.user.update({
       where: { id: user.id },
       data: {
         failedLoginAttempts: 0,
         lockedUntil: null,
         lastLoginAt: now,
       },
-    }),
-    prisma.session.create({
+    });
+    const savedSession = await tx.session.create({
       data: {
         userId: user.id,
-        tokenHash: sha256(rawSessionToken),
+        familyId,
+        tokenHash: refreshTokenHash,
         rememberMe: input.rememberMe,
         ipAddress: metadata.ipAddress,
         userAgent: metadata.userAgent,
+        lastActivityAt: now,
         expiresAt,
       },
-    }),
-  ]);
+    });
+    await tx.refreshToken.create({
+      data: {
+        sessionId: savedSession.id,
+        userId: user.id,
+        familyId,
+        tokenHash: refreshTokenHash,
+        expiresAt,
+      },
+    });
+    return { updatedUser: savedUser, createdSession: savedSession };
+  });
+
+  const accessToken = signAccessToken(
+    { sub: updatedUser.id, sid: createdSession.id, fid: familyId },
+    env.ACCESS_TOKEN_TTL_MINUTES * 60
+  );
 
   if (options.requireAdminRole) {
     await recordAuditLog({
@@ -225,9 +293,19 @@ async function authenticateCredentialsAndCreateSession(
       permissionOverrides: resolvedPermissions.overrides,
       overrideCount: resolvedPermissions.overrides.length,
     }),
-    rawSessionToken,
+    accessToken,
+    accessTtlMs,
+    rawRefreshToken,
+    refreshTtlMs,
     expiresAt,
-    ttlMs: ttlDays * 24 * 60 * 60 * 1000,
+    session: {
+      id: createdSession.id,
+      expiresAt,
+      lastActivityAt: now,
+      idleTimeoutMs,
+      idleExpiresAt,
+      rememberMe: input.rememberMe,
+    },
   };
 }
 
@@ -555,13 +633,279 @@ export async function loginAdmin(
   });
 }
 
-export async function logoutSession(rawToken: string | undefined) {
-  if (!rawToken) return;
-  await prisma.session
-    .deleteMany({
-      where: { tokenHash: sha256(rawToken) },
-    })
-    .catch(() => undefined);
+export async function refreshAuthSession(
+  rawRefreshToken: string | undefined,
+  metadata: { ipAddress: string | null; userAgent: string | null }
+) {
+  if (!rawRefreshToken || typeof rawRefreshToken !== "string") {
+    throw new AppError(
+      401,
+      "REFRESH_TOKEN_MISSING",
+      "Token pembaruan sesi tidak ditemukan. Silakan masuk kembali."
+    );
+  }
+
+  const record = await prisma.refreshToken.findUnique({
+    where: { tokenHash: sha256(rawRefreshToken) },
+    include: {
+      session: true,
+      user: {
+        include: {
+          permissionOverrides: {
+            select: {
+              permission: true,
+              effect: true,
+              reason: true,
+              updatedAt: true,
+            },
+            orderBy: { updatedAt: "desc" },
+          },
+        },
+      },
+    },
+  });
+
+  if (!record) {
+    throw new AppError(
+      401,
+      "INVALID_REFRESH_TOKEN",
+      "Sesi tidak valid atau telah dicabut. Silakan masuk kembali."
+    );
+  }
+
+  // Reuse detection: replay of an already-rotated token compromises the entire family
+  if (record.revokedAt !== null) {
+    await prisma.session
+      .deleteMany({ where: { familyId: record.familyId } })
+      .catch(() => undefined);
+
+    await recordAuditLog({
+      actor: record.user,
+      action: "REFRESH_TOKEN_REUSE_DETECTED",
+      targetType: "AUTH",
+      targetId: record.userId,
+      summary: `Penggunaan ulang refresh token terdeteksi untuk ${record.user.email}; seluruh sesi dalam familyId ${record.familyId} dihentikan.`,
+      ipAddress: metadata.ipAddress,
+    }).catch(() => undefined);
+
+    throw new AppError(
+      401,
+      "TOKEN_REUSE_DETECTED",
+      "Aktivitas token mencurigakan terdeteksi. Sesi dihentikan demi keamanan."
+    );
+  }
+
+  const now = new Date();
+  if (
+    record.expiresAt <= now ||
+    record.session.expiresAt <= now ||
+    record.user.accountStatus !== AccountStatus.ACTIVE ||
+    !record.user.isActive
+  ) {
+    await prisma.session
+      .delete({ where: { id: record.sessionId } })
+      .catch(() => undefined);
+    throw new AppError(
+      401,
+      "REFRESH_TOKEN_EXPIRED",
+      "Sesi Anda telah berakhir. Silakan masuk kembali."
+    );
+  }
+
+  const { permissionOverrides, ...userEntity } = record.user;
+  const resolved = await resolveUserPermissions(userEntity, permissionOverrides);
+  const permSet = new Set<AppPermission>(resolved.effectivePermissions);
+  const idleTimeoutMs = getIdleTimeoutMs(permSet);
+
+  if (record.session.lastActivityAt.getTime() + idleTimeoutMs <= now.getTime()) {
+    await prisma.session
+      .delete({ where: { id: record.sessionId } })
+      .catch(() => undefined);
+    throw new AppError(
+      401,
+      "SESSION_IDLE_TIMEOUT",
+      "Sesi Anda berakhir karena tidak ada aktivitas. Silakan masuk kembali."
+    );
+  }
+
+  const newRawRefreshToken = generateRandomTokenHex(32);
+  const newTokenHash = sha256(newRawRefreshToken);
+  const accessTtlMs = env.ACCESS_TOKEN_TTL_MINUTES * 60 * 1000;
+  const refreshTtlMs = Math.max(
+    1000,
+    record.session.expiresAt.getTime() - now.getTime()
+  );
+
+  const rotatedSession = await prisma.$transaction(async (tx) => {
+    const newRefresh = await tx.refreshToken.create({
+      data: {
+        sessionId: record.sessionId,
+        userId: record.userId,
+        familyId: record.familyId,
+        tokenHash: newTokenHash,
+        expiresAt: record.session.expiresAt,
+      },
+    });
+
+    await tx.refreshToken.update({
+      where: { id: record.id },
+      data: {
+        revokedAt: now,
+        replacedById: newRefresh.id,
+      },
+    });
+
+    return tx.session.update({
+      where: { id: record.sessionId },
+      data: {
+        tokenHash: newTokenHash,
+        lastActivityAt: now,
+        ...(metadata.ipAddress ? { ipAddress: metadata.ipAddress } : {}),
+        ...(metadata.userAgent ? { userAgent: metadata.userAgent } : {}),
+      },
+    });
+  });
+
+  const accessToken = signAccessToken(
+    {
+      sub: userEntity.id,
+      sid: rotatedSession.id,
+      fid: rotatedSession.familyId,
+    },
+    env.ACCESS_TOKEN_TTL_MINUTES * 60
+  );
+
+  return {
+    user: sanitizeUser(userEntity, {
+      permissions: resolved.effectivePermissions,
+      rolePermissions: resolved.rolePermissions,
+      permissionOverrides: resolved.overrides,
+      overrideCount: resolved.overrides.length,
+    }),
+    accessToken,
+    accessTtlMs,
+    rawRefreshToken: newRawRefreshToken,
+    refreshTtlMs,
+    session: {
+      id: rotatedSession.id,
+      expiresAt: rotatedSession.expiresAt,
+      lastActivityAt: rotatedSession.lastActivityAt,
+      idleTimeoutMs,
+      idleExpiresAt: new Date(
+        rotatedSession.lastActivityAt.getTime() + idleTimeoutMs
+      ),
+      rememberMe: rotatedSession.rememberMe,
+    },
+  };
+}
+
+export async function logoutSession(
+  rawAccessToken?: string,
+  rawRefreshToken?: string
+) {
+  const sessionIds = new Set<string>();
+
+  if (rawAccessToken) {
+    const verified = verifyAccessToken(rawAccessToken, { ignoreExpiration: true });
+    if (verified.status !== "invalid") {
+      sessionIds.add(verified.payload.sid);
+    }
+  }
+
+  if (rawRefreshToken) {
+    const hash = sha256(rawRefreshToken);
+    const rt = await prisma.refreshToken
+      .findUnique({
+        where: { tokenHash: hash },
+        select: { sessionId: true },
+      })
+      .catch(() => null);
+    if (rt?.sessionId) {
+      sessionIds.add(rt.sessionId);
+    } else {
+      await prisma.session
+        .deleteMany({ where: { tokenHash: hash } })
+        .catch(() => undefined);
+    }
+  }
+
+  if (sessionIds.size > 0) {
+    await prisma.session
+      .deleteMany({ where: { id: { in: Array.from(sessionIds) } } })
+      .catch(() => undefined);
+  }
+}
+
+export async function listMySessions(
+  userId: string,
+  currentSessionId?: string
+) {
+  const now = new Date();
+  const sessions = await prisma.session.findMany({
+    where: {
+      userId,
+      expiresAt: { gt: now },
+    },
+    orderBy: [{ lastActivityAt: "desc" }, { createdAt: "desc" }],
+    select: {
+      id: true,
+      ipAddress: true,
+      userAgent: true,
+      rememberMe: true,
+      createdAt: true,
+      lastActivityAt: true,
+      expiresAt: true,
+    },
+  });
+
+  return sessions.map((session) => ({
+    id: session.id,
+    ipAddress: session.ipAddress,
+    userAgent: session.userAgent,
+    rememberMe: session.rememberMe,
+    createdAt: session.createdAt.toISOString(),
+    lastActivityAt: session.lastActivityAt.toISOString(),
+    expiresAt: session.expiresAt.toISOString(),
+    isCurrent: Boolean(currentSessionId && session.id === currentSessionId),
+  }));
+}
+
+export async function revokeMySession(
+  userId: string,
+  targetSessionId: string
+) {
+  const existing = await prisma.session.findFirst({
+    where: { id: targetSessionId, userId },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    throw new AppError(
+      404,
+      "SESSION_NOT_FOUND",
+      "Sesi tidak ditemukan atau sudah berakhir."
+    );
+  }
+
+  await prisma.session.delete({ where: { id: existing.id } });
+  return { id: existing.id };
+}
+
+export async function logoutAllOtherSessions(
+  userId: string,
+  currentSessionId?: string,
+  includeCurrent = false
+) {
+  const result = await prisma.session.deleteMany({
+    where: {
+      userId,
+      ...(!includeCurrent && currentSessionId
+        ? { id: { not: currentSessionId } }
+        : {}),
+    },
+  });
+
+  return { revokedCount: result.count };
 }
 
 export async function forgotPassword(input: ForgotPasswordInput) {
