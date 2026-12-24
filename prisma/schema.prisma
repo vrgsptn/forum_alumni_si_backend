@@ -268,19 +268,21 @@ model UserSkill {
 }
 
 model Session {
-  id         String   @id @default(uuid())
-  userId     String
-  tokenHash  String   @unique
-  rememberMe Boolean  @default(false)
-  ipAddress  String?
-  userAgent  String?
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  id             String   @id @default(uuid())
+  userId         String
+  tokenHash      String   @unique
+  rememberMe     Boolean  @default(false)
+  ipAddress      String?
+  userAgent      String?
+  lastActivityAt DateTime @default(now())
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
+  @@index([lastActivityAt])
   @@map("sessions")
 }
 
