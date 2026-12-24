@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { Request, Response } from "express";
 import { VerificationStatus } from "@prisma/client";
 import { env } from "../../config/env";
+import { getIdleTimeoutMs } from "../../middleware/auth";
 import { sendSuccess } from "../../utils/response";
 import { sanitizeUser } from "../../utils/userSerializer";
 import {
@@ -14,12 +15,14 @@ import {
 } from "./auth.schema";
 import {
   forgotPassword,
+  keepAliveSession,
   loginAdmin,
   loginUser,
   logoutSession,
   registerUser,
   resendEmailVerification,
   resetPassword,
+  serializeSessionInfo,
   verifyUserEmail,
 } from "./auth.service";
 
@@ -90,7 +93,10 @@ export async function loginController(req: Request, res: Response) {
   );
 
   return sendSuccess(res, 200, {
-    data: { user: result.user },
+    data: {
+      user: result.user,
+      session: serializeSessionInfo(result.session),
+    },
     message: "Login berhasil.",
   });
 }
@@ -109,7 +115,10 @@ export async function adminLoginController(req: Request, res: Response) {
   );
 
   return sendSuccess(res, 200, {
-    data: { user: result.user },
+    data: {
+      user: result.user,
+      session: serializeSessionInfo(result.session),
+    },
     message: "Login administrator berhasil.",
   });
 }
@@ -135,7 +144,21 @@ export async function meController(req: Request, res: Response) {
         permissionOverrides: req.permissionOverrides,
         overrideCount: req.permissionOverrides?.length,
       }),
+      ...(req.sessionInfo
+        ? { session: serializeSessionInfo(req.sessionInfo) }
+        : {}),
     },
+  });
+}
+
+export async function keepAliveController(req: Request, res: Response) {
+  const idleTimeoutMs =
+    req.sessionInfo?.idleTimeoutMs ?? getIdleTimeoutMs(req.permissions ?? new Set());
+  const session = await keepAliveSession(req.sessionId!, idleTimeoutMs);
+
+  return sendSuccess(res, 200, {
+    data: { session: serializeSessionInfo(session) },
+    message: "Sesi diperpanjang.",
   });
 }
 

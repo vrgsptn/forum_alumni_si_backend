@@ -6,6 +6,15 @@ declare global {
     interface Request {
       user?: User;
       sessionId?: string;
+      sessionInfo?: {
+        id: string;
+        expiresAt: Date;
+        lastActivityAt: Date;
+        idleTimeoutMs: number;
+        idleExpiresAt: Date;
+        rememberMe: boolean;
+      };
+      sessionExpiredReason?: "EXPIRED" | "IDLE_TIMEOUT";
       permissions?: Set<AppPermission>;
       permissionList?: AppPermission[];
       rolePermissions?: AppPermission[];

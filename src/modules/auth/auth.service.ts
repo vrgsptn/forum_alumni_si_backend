@@ -8,7 +8,9 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../config/db";
 import { env } from "../../config/env";
+import type { AppPermission } from "../../config/permissions";
 import { resolveUserPermissions } from "../../config/permissionStore";
+import { getIdleTimeoutMs } from "../../middleware/auth";
 import { recordAuditLog } from "../../utils/audit";
 import {
   generateOtp6,
@@ -81,6 +83,42 @@ async function createAndSendEmailVerification(user: {
     otp,
     verificationUrl,
   });
+}
+
+export interface SessionInfoPayload {
+  expiresAt: Date;
+  lastActivityAt: Date;
+  idleTimeoutMs: number;
+  idleExpiresAt: Date;
+  rememberMe: boolean;
+}
+
+export function serializeSessionInfo(info: SessionInfoPayload) {
+  return {
+    expiresAt: info.expiresAt.toISOString(),
+    lastActivityAt: info.lastActivityAt.toISOString(),
+    idleTimeoutMs: info.idleTimeoutMs,
+    idleExpiresAt: info.idleExpiresAt.toISOString(),
+    rememberMe: info.rememberMe,
+  };
+}
+
+export async function keepAliveSession(
+  sessionId: string,
+  idleTimeoutMs: number
+): Promise<SessionInfoPayload> {
+  const now = new Date();
+  const updated = await prisma.session.update({
+    where: { id: sessionId },
+    data: { lastActivityAt: now },
+  });
+  return {
+    expiresAt: updated.expiresAt,
+    lastActivityAt: updated.lastActivityAt,
+    idleTimeoutMs,
+    idleExpiresAt: new Date(updated.lastActivityAt.getTime() + idleTimeoutMs),
+    rememberMe: updated.rememberMe,
+  };
 }
 
 function assertAccountActiveForLogin(user: User) {
@@ -185,6 +223,10 @@ async function authenticateCredentialsAndCreateSession(
   const rawSessionToken = generateRandomTokenHex(32);
   const ttlDays = input.rememberMe ? env.REMEMBER_ME_TTL_DAYS : env.SESSION_TTL_DAYS;
   const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+  const idleTimeoutMs = getIdleTimeoutMs(
+    new Set<AppPermission>(resolvedPermissions.effectivePermissions)
+  );
+  const idleExpiresAt = new Date(now.getTime() + idleTimeoutMs);
 
   const [updatedUser] = await prisma.$transaction([
     prisma.user.update({
@@ -202,6 +244,7 @@ async function authenticateCredentialsAndCreateSession(
         rememberMe: input.rememberMe,
         ipAddress: metadata.ipAddress,
         userAgent: metadata.userAgent,
+        lastActivityAt: now,
         expiresAt,
       },
     }),
@@ -228,6 +271,13 @@ async function authenticateCredentialsAndCreateSession(
     rawSessionToken,
     expiresAt,
     ttlMs: ttlDays * 24 * 60 * 60 * 1000,
+    session: {
+      expiresAt,
+      lastActivityAt: now,
+      idleTimeoutMs,
+      idleExpiresAt,
+      rememberMe: input.rememberMe,
+    },
   };
 }
 

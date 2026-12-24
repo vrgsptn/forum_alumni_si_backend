@@ -29,6 +29,14 @@ export const env = {
   SESSION_COOKIE_NAME: process.env.SESSION_COOKIE_NAME || "forum_alumni_session",
   SESSION_TTL_DAYS: parseNumber(process.env.SESSION_TTL_DAYS, 7),
   REMEMBER_ME_TTL_DAYS: parseNumber(process.env.REMEMBER_ME_TTL_DAYS, 30),
+  SESSION_IDLE_TIMEOUT_MINUTES: parseNumber(
+    process.env.SESSION_IDLE_TIMEOUT_MINUTES,
+    30
+  ),
+  ADMIN_SESSION_IDLE_TIMEOUT_MINUTES: parseNumber(
+    process.env.ADMIN_SESSION_IDLE_TIMEOUT_MINUTES,
+    15
+  ),
   ALLOWED_EMAIL_DOMAINS: parseDomains(process.env.ALLOWED_EMAIL_DOMAINS),
   MAIL_MODE: (process.env.MAIL_MODE || "dev-outbox").toLowerCase(),
   SMTP_HOST: process.env.SMTP_HOST || "",

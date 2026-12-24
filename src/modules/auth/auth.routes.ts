@@ -5,6 +5,7 @@ import { verificationUpload } from "../../middleware/upload";
 import {
   adminLoginController,
   forgotPasswordController,
+  keepAliveController,
   loginController,
   logoutController,
   meController,
@@ -32,5 +33,6 @@ authRouter.post("/login", authRateLimiter, loginController);
 authRouter.post("/admin-login", authRateLimiter, adminLoginController);
 authRouter.post("/logout", logoutController);
 authRouter.get("/me", requireAuth, meController);
+authRouter.post("/keep-alive", requireAuth, keepAliveController);
 authRouter.post("/forgot-password", sensitiveAuthRateLimiter, forgotPasswordController);
 authRouter.post("/reset-password", sensitiveAuthRateLimiter, resetPasswordController);
