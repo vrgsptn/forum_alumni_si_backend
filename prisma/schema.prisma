@@ -171,6 +171,7 @@ model User {
   certificates               UserCertificate[]
   experiences                UserExperience[]
   skills                     UserSkill[]
+  refreshTokens              RefreshToken[]
 
   @@index([cohortYear])
   @@index([academicStatus])
@@ -270,6 +271,7 @@ model UserSkill {
 model Session {
   id             String   @id @default(uuid())
   userId         String
+  familyId       String   @default(uuid())
   tokenHash      String   @unique
   rememberMe     Boolean  @default(false)
   ipAddress      String?
@@ -278,12 +280,35 @@ model Session {
   expiresAt      DateTime
   createdAt      DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
 
   @@index([userId])
+  @@index([familyId])
   @@index([expiresAt])
   @@index([lastActivityAt])
   @@map("sessions")
+}
+
+model RefreshToken {
+  id           String    @id @default(uuid())
+  sessionId    String
+  userId       String
+  familyId     String
+  tokenHash    String    @unique
+  replacedById String?
+  revokedAt    DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }
 
 model VerificationToken {
