@@ -45,7 +45,10 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
 
-  app.get("/health", async (_req, res) => {
+  const healthCheckHandler = async (
+    _req: express.Request,
+    res: express.Response
+  ) => {
     try {
       await checkDatabaseHealth();
       return sendSuccess(res, 200, {
@@ -63,7 +66,10 @@ export function createApp() {
         "Koneksi database tidak tersedia."
       );
     }
-  });
+  };
+
+  app.get("/health", healthCheckHandler);
+  app.get("/api/health", healthCheckHandler);
 
   app.use("/api", apiRateLimiter);
   app.use("/api", csrfProtection);

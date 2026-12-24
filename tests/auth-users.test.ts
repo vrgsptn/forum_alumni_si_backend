@@ -73,6 +73,14 @@ describe("Backend Core: Health, Auth, Campus Verification, and Users Directory",
     expect(res.body.data.database).toBe("connected");
   });
 
+  it("GET /api/health returns 200 and connected database", async () => {
+    const res = await request(app).get("/api/health");
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe("ok");
+    expect(res.body.data.database).toBe("connected");
+  });
+
   it("POST /api/auth/register rejects disallowed email domains", async () => {
     const res = await request(app).post("/api/auth/register").send({
       fullName: "Test User",

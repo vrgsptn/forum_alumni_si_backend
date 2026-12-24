@@ -6,12 +6,26 @@ Layanan backend REST API standalone untuk portal **Forum Alumni Sistem Informasi
 
 ## 1. Arsitektur Proyek & Tech Stack
 
+### Pengembangan Lokal
+
 ```text
 WEB/
-├── frontend/   # Next.js 16.5.0 (App Router, React 19, Tailwind CSS v4) -> :3000
+├── frontend/   # Next.js (App Router, React 19, Tailwind CSS v4) -> :3000
 │               # Mem-proxy /api/:path* ke backend via next.config.ts rewrites
 └── backend/    # Express 5 + TypeScript + Prisma ORM + PostgreSQL -> :4000
 ```
+
+### Produksi (Routing Independen via Cloudflare Tunnel)
+
+```text
+https://forum.vrgsptn.my.id
+  ├── /api/*  ──▶ Cloudflare Tunnel ──▶ Express Backend (127.0.0.1:4000, PM2: forum-backend)
+  └── /*      ──▶ Cloudflare Tunnel ──▶ Next.js Frontend (127.0.0.1:3000, PM2: forum-frontend)
+```
+
+- Di produksi, request `/api/*` diarahkan langsung oleh Cloudflare Tunnel ke Express (`127.0.0.1:4000`) tanpa melewati rewrite Next.js, sehingga frontend dan backend dapat di-deploy secara independen sambil tetap berbagi origin yang sama (`https://forum.vrgsptn.my.id`) untuk cookie sesi HTTP-only (`SameSite=Lax`, `Secure`, `Path=/`).
+- Health check tersedia di `GET /health` (lokal VPS) dan `GET /api/health` (dapat diakses eksternal di `https://forum.vrgsptn.my.id/api/health`, dikecualikan dari rate limiter dan autentikasi).
+- Pengembangan lokal tetap memanfaatkan rewrite `next.config.ts` agar `/api/*` diteruskan ke `http://localhost:4000`.
 
 - **Runtime & Framework**: Node.js, Express 5 (`express`), TypeScript 6
 - **ORM & Database**: Prisma ORM 7 (`@prisma/client`, `@prisma/adapter-pg`) + PostgreSQL (`forum_alumni_si`)
@@ -208,3 +222,44 @@ Seeder bersifat idempoten dan mengisi kategori diskusi, 11 entri `academic_regis
 | `npm run db:migrate` | Menjalankan migrasi Prisma (`prisma migrate dev`) |
 | `npm run db:seed` | Menjalankan seeder database (`prisma db seed`) |
 | `npx tsc --noEmit` | Pemeriksaan tipe TypeScript tanpa menghasilkan file output |
+
+---
+
+## 9. Deployment Produksi & CI/CD Independen
+
+Repositori backend ini memiliki pipeline CI/CD mandiri melalui GitHub Actions di [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) yang terpisah dari repositori frontend.
+
+### Alur Workflow GitHub Actions
+
+- **Pemicu**: `push` ke branch `main` atau pemicu manual melalui `workflow_dispatch`.
+- **Concurrency**: grup `deploy-backend` (`cancel-in-progress: false`) agar deployment berurutan dan tidak saling membatalkan.
+- **Job 1 — `verify`** (Node.js 22 dengan cache npm):
+  1. `npm ci`
+  2. `npx prisma generate`
+  3. `npx tsc --noEmit`
+  4. `npm run build`
+- **Job 2 — `deploy`** (`needs: verify`):
+  - Terhubung via SSH ke VPS produksi menggunakan GitHub Secrets lalu menjalankan `/root/forum-alumni/deploy-backend.sh`.
+
+### GitHub Secrets yang Dibutuhkan
+
+Konfigurasikan secret berikut di **Settings → Secrets and variables → Actions** pada repositori `forum_alumni_si_backend`:
+
+| Secret | Keterangan |
+| :--- | :--- |
+| `VPS_HOST` | Hostname atau alamat IP VPS produksi |
+| `VPS_PORT` | Port SSH VPS |
+| `VPS_USER` | Username SSH untuk deployment |
+| `VPS_SSH_KEY` | Private key SSH khusus GitHub Actions (pasangan public key terdaftar di `authorized_keys` VPS) |
+
+### Script Deploy di VPS (`/root/forum-alumni/deploy-backend.sh`)
+
+Script deployment pada VPS (dijalankan otomatis oleh GitHub Actions atau manual via SSH sebagai fallback) melakukan langkah berikut secara idempoten tanpa menimpa `.env` maupun direktori `uploads/`:
+
+1. Sinkronisasi kode terbaru dari `origin/main` (`git fetch origin main`, `git checkout main`, `git reset --hard origin/main`)
+2. Instalasi dependensi produksi/build (`npm ci`)
+3. Regenerasi Prisma Client (`npx prisma generate`)
+4. Penerapan migrasi database produksi (`npx prisma migrate deploy`)
+5. Kompilasi TypeScript (`npm run build`)
+6. Restart proses PM2 (`pm2 restart forum-backend --update-env`)
+7. Verifikasi health check lokal (`http://127.0.0.1:4000/health`); endpoint publik juga dapat dicek di `https://forum.vrgsptn.my.id/api/health`.
